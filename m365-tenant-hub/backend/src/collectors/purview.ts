@@ -1,0 +1,47 @@
+import { daysSince, kpi, level, na, safe, type Collector } from './kit';
+
+export const purview: Collector = async (g) => {
+  // Purview DLP alerts surface in the Graph security API; this is the newest 200.
+  const alerts = await safe(() =>
+    g.get<{ value: any[] }>("/security/alerts_v2?$filter=serviceSource eq 'dataLossPrevention'&$orderby=createdDateTime desc&$top=200"),
+  );
+  const open = (alerts?.value ?? []).filter((a) => a.status !== 'resolved');
+  const high = open.filter((a) => a.severity === 'high');
+  const stale = open.filter((a) => daysSince(a.createdDateTime) > 3);
+
+  const cases = await safe(() => g.list<any>('/security/cases/ediscoveryCases'));
+  const active = (cases ?? []).filter((c) => c.status === 'active');
+  const old = active.filter((c) => daysSince(c.createdDateTime) > 365);
+
+  const byAlert = new Map<string, number>();
+  for (const a of open) byAlert.set(a.title, (byAlert.get(a.title) ?? 0) + 1);
+
+  return {
+    kpis: [
+      alerts === null
+        ? na('Open DLP alerts', 'Needs SecurityAlert.Read.All')
+        : kpi('Open DLP alerts', open.length, high.length ? 'cr' : level(open.length), high.length ? `${high.length} high` : 'Review', 'Among the 200 most recent alerts'),
+      alerts === null
+        ? na('DLP alerts open over 3 days', 'Needs SecurityAlert.Read.All')
+        : kpi('DLP alerts open over 3 days', stale.length, level(stale.length), 'Backlog', 'Alerts nobody has triaged yet'),
+      cases === null
+        ? na('Open eDiscovery cases', 'Needs eDiscovery.Read.All')
+        : kpi('Open eDiscovery cases', active.length, 'in', 'Info', 'Cases in the active state'),
+      cases === null
+        ? na('eDiscovery cases open over a year', 'Needs eDiscovery.Read.All')
+        : kpi('eDiscovery cases open over a year', old.length, level(old.length), 'Review', 'Check that holds are still needed'),
+    ],
+    tables: [
+      {
+        title: 'Open DLP alerts by policy',
+        columns: ['Alert', 'Open'],
+        rows: [...byAlert].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([title, n]) => [title, String(n)]),
+      },
+      {
+        title: 'Open eDiscovery cases',
+        columns: ['Case', 'Created', 'Last modified'],
+        rows: active.slice(0, 8).map((c) => [c.displayName, String(c.createdDateTime).slice(0, 10), String(c.lastModifiedDateTime).slice(0, 10)]),
+      },
+    ],
+  };
+};

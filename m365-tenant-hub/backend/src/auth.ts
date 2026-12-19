@@ -1,0 +1,33 @@
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { cfg } from './config';
+
+export interface User {
+  tid: string;
+  name: string;
+}
+
+const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+// Multitenant validation: the issuer differs per tenant, so it is checked against the token's own tid.
+export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: string): Promise<User> => {
+  const token = header?.match(/^Bearer (.+)$/i)?.[1];
+  if (!token) throw fail(401, 'Missing bearer token');
+
+  const { payload } = await jwtVerify(token, keys, {
+    audience: [cfg.CLIENT_ID, `api://${cfg.CLIENT_ID}`],
+  }).catch(() => {
+    throw fail(401, 'Invalid token');
+  });
+
+  const tid = String(payload.tid);
+  if (payload.iss !== `https://login.microsoftonline.com/${tid}/v2.0`) throw fail(401, 'Unexpected issuer');
+  if (cfg.ALLOWED_TENANTS.length && !cfg.ALLOWED_TENANTS.includes(tid)) throw fail(403, 'Tenant is not onboarded');
+
+  const roles = (payload.roles as string[] | undefined) ?? [];
+  if (cfg.REQUIRED_ROLE && !roles.includes(cfg.REQUIRED_ROLE)) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
+
+  return { tid, name: String(payload.preferred_username ?? payload.name ?? '') };
+};
+
+export const authenticate = makeAuthenticator(jwks);
