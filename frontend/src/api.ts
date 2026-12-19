@@ -5,7 +5,11 @@ export async function api<T>(path: string, method = 'GET'): Promise<T> {
   const { accessToken } = await msal
     .acquireTokenSilent({ scopes: apiScopes, account })
     .catch(() => msal.acquireTokenPopup({ scopes: apiScopes }));
-  const res = await fetch(`/api${path}`, { method, headers: { Authorization: `Bearer ${accessToken}` } });
+  const apiBase = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
+const res = await fetch(`${apiBase}/api${path}`, {
+  method,
+  headers: { Authorization: `Bearer ${accessToken}` },
+});
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? res.statusText);
   return res.json() as Promise<T>;
 }
