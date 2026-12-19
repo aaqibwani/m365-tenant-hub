@@ -38,10 +38,7 @@ services:
     staticPublishPath: frontend/dist
     envVars:
       - key: VITE_CLIENT_ID
-        fromService:
-          name: m365-tenant-hub-api
-          type: web
-          envVarKey: CLIENT_ID
+        sync: falseD
       - key: VITE_API_URL
         fromService:
           name: m365-tenant-hub-api
