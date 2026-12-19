@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "tsx watch --env-file=../.env src/index.ts",
     "build": "tsup",
-    "start": "node --env-file=../.env dist/index.js",
+    "start": "node dist/index.js",
     "typecheck": "tsc -p . --noEmit",
     "test": "vitest run",
     "probe": "tsx --env-file=../.env scripts/probe.ts",
