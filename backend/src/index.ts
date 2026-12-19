@@ -101,4 +101,4 @@ app.post<{ Params: { key: ServiceKey } }>('/api/services/:key/refresh', async (r
 });
 
 startScheduler();
-await app.listen({ port: cfg.PORT });
+await app.listen({ port: cfg.PORT, host: '0.0.0.0' });
