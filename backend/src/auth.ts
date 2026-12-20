@@ -24,7 +24,10 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   });
 
   const tid = String(payload.tid);
-  if (payload.iss !== `https://login.microsoftonline.com/${tid}/v2.0`) throw fail(401, 'Unexpected issuer');
+  const expectedIssuer = `https://login.microsoftonline.com/${tid}/v2.0`;
+  if (payload.iss !== expectedIssuer) {
+    throw fail(401, `Unexpected issuer: iss=${String(payload.iss)}, ver=${String(payload.ver)}, tid=${tid}, expected=${expectedIssuer}`);
+  }
   if (cfg.ALLOWED_TENANTS.length && !cfg.ALLOWED_TENANTS.includes(tid)) throw fail(403, 'Tenant is not onboarded');
 
   const roles = (payload.roles as string[] | undefined) ?? [];
