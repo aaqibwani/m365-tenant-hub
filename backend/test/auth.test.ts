@@ -23,7 +23,7 @@ const token = (claims: Record<string, unknown>, iss = `https://login.microsofton
 
 describe('authenticate', () => {
   it('accepts a valid token and returns the tenant', async () => {
-    expect(await authenticate(`Bearer ${await token({})}`)).toEqual({ tid, name: 'l3@contoso.com' });
+    expect(await authenticate(`Bearer ${await token({})}`)).toEqual({ tid, name: 'l3@contoso.com', hasRole: true });
   });
 
   it('rejects a missing header', async () => {
@@ -35,7 +35,13 @@ describe('authenticate', () => {
     await expect(authenticate(`Bearer ${bad}`)).rejects.toMatchObject({ status: 401 });
   });
 
-  it('rejects a user without the Hub.Reader role', async () => {
+  it('rejects a user without the Hub.Reader role on data routes', async () => {
     await expect(authenticate(`Bearer ${await token({ roles: [] })}`)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('allows a signed-in user without Hub.Reader to reach onboarding only', async () => {
+    expect(await authenticate(`Bearer ${await token({ roles: [] })}`, false)).toEqual({
+      tid, name: 'l3@contoso.com', hasRole: false,
+    });
   });
 });

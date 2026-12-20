@@ -1,7 +1,7 @@
 import { SERVICES, type ServiceKey } from '@hub/shared';
 import { collect } from './collectors';
 import { cfg } from './config';
-import { activeTenants, markActive, pool, prune, saveSnapshot } from './store';
+import { activeTenants, pool, prune, saveSnapshot } from './store';
 
 export const inflight = new Set<string>();
 const lastRefresh = new Map<string, number>();
@@ -21,7 +21,6 @@ export async function collectAndStore(tid: string, service: ServiceKey) {
   try {
     const snap = await collect(tid, service);
     await saveSnapshot(tid, snap);
-    if (!snap.error) await markActive(tid);
   } catch (e) {
     console.error(`storing ${key} failed`, e);
   } finally {

@@ -32,7 +32,7 @@ app.get('/api/consent/callback', async (req, reply) => {
   const done = (result: string) => reply.redirect(`${cfg.FRONTEND_URL}/?consent=${result}`);
   try {
     const { payload } = await jwtVerify(q.state ?? '', secret);
-    if (payload.tid !== q.tenant || q.admin_consent !== 'True') return done('failed');
+    if (payload.tid !== q.tenant || String(q.admin_consent).toLowerCase() !== 'true') return done('failed');
     await registerTenant(String(payload.tid), 'active');
     void collectTenant(String(payload.tid));
     return done('granted');
@@ -48,15 +48,26 @@ app.get('/healthz', async () => {
 
 app.addHook('preHandler', async (req, reply) => {
   if (!req.url.startsWith('/api/') || req.url.startsWith('/api/consent/')) return;
+  const onboarding = req.url.split('?')[0] === '/api/onboarding';
   try {
-    req.user = await authenticate(req.headers.authorization);
-    if ((await touchTenant(req.user.tid)) === 'revoked') {
-      throw Object.assign(new Error('Access for this tenant has been revoked'), { status: 403 });
+    req.user = await authenticate(req.headers.authorization, !onboarding);
+    const status = await touchTenant(req.user.tid);
+    if (status === 'revoked') throw Object.assign(new Error('Access for this tenant has been revoked'), { status: 403 });
+    if (!onboarding && status !== 'active') {
+      throw Object.assign(new Error('Your organization has not connected M365 Tenant Hub yet. Ask a tenant administrator to complete setup.'), { status: 403 });
     }
   } catch (e) {
     return reply.code((e as { status?: number }).status ?? 500).send({ error: (e as Error).message });
   }
 });
+
+// Signed-in users can check setup and obtain the tenant-specific consent link before Hub.Reader is assigned.
+// Microsoft itself requires an authorized tenant administrator to approve the permissions.
+app.get('/api/onboarding', async (req) => ({
+  tenantStatus: await touchTenant(req.user.tid),
+  hasRole: req.user.hasRole,
+  consentUrl: await consentUrl(req.user.tid),
+}));
 
 // Stored snapshot, or an empty placeholder while the first collection runs.
 const view = (tid: string, service: ServiceKey, snap?: ServiceSnapshot): ServiceSnapshot => ({

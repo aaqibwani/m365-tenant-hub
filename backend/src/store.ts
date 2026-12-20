@@ -64,20 +64,23 @@ export const prune = (tid: string) =>
 // Records a tenant the first time one of its users calls the API and returns its status.
 export async function touchTenant(tid: string): Promise<TenantStatus> {
   const r = await pool.query(
-    `with ins as (insert into tenants (tenant_id) values ($1) on conflict do nothing returning status)
-     select status from ins union all select status from tenants where tenant_id = $1 limit 1`,
+    `with ins as (insert into tenants (tenant_id) values ($1) on conflict do nothing returning status, consent_verified)
+     select status, consent_verified from ins
+     union all select status, consent_verified from tenants where tenant_id = $1 limit 1`,
     [tid],
   );
-  return r.rows[0].status;
+  if (r.rows[0].status === 'revoked') return 'revoked';
+  return r.rows[0].consent_verified ? r.rows[0].status : 'pending';
 }
 
 // Consent upgrades a tenant to active but never undoes an operator's revocation.
 export const registerTenant = (tid: string, status: TenantStatus) =>
   pool.query(
-    `insert into tenants (tenant_id, status, consented_at) values ($1, $2, now())
+    `insert into tenants (tenant_id, status, consented_at, consent_verified) values ($1, $2, now(), true)
      on conflict (tenant_id) do update set
        status = case when tenants.status = 'revoked' then 'revoked' else excluded.status end,
-       consented_at = coalesce(tenants.consented_at, excluded.consented_at)`,
+       consented_at = coalesce(tenants.consented_at, excluded.consented_at),
+       consent_verified = case when tenants.status = 'revoked' then tenants.consent_verified else true end`,
     [tid, status],
   );
 
@@ -89,7 +92,7 @@ export const markActive = (tid: string) =>
   pool.query("update tenants set status = 'active', consented_at = coalesce(consented_at, now()) where tenant_id = $1 and status = 'pending'", [tid]);
 
 export const activeTenants = async () =>
-  (await pool.query("select tenant_id from tenants where status = 'active'")).rows.map((r) => r.tenant_id as string);
+  (await pool.query("select tenant_id from tenants where status = 'active' and consent_verified = true")).rows.map((r) => r.tenant_id as string);
 
 export const listTenants = async () =>
   (await pool.query('select tenant_id, status, consented_at from tenants order by created_at')).rows;

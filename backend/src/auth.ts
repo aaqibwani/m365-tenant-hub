@@ -4,13 +4,16 @@ import { cfg } from './config';
 export interface User {
   tid: string;
   name: string;
+  hasRole: boolean;
 }
 
 const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 // Multitenant validation: the issuer differs per tenant, so it is checked against the token's own tid.
-export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: string): Promise<User> => {
+// Onboarding validates the same signed API token but does not require Hub.Reader.
+// All data endpoints continue to require the app role.
+export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: string, requireRole = true): Promise<User> => {
   const token = header?.match(/^Bearer (.+)$/i)?.[1];
   if (!token) throw fail(401, 'Missing bearer token');
 
@@ -25,9 +28,10 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   if (cfg.ALLOWED_TENANTS.length && !cfg.ALLOWED_TENANTS.includes(tid)) throw fail(403, 'Tenant is not onboarded');
 
   const roles = (payload.roles as string[] | undefined) ?? [];
-  if (cfg.REQUIRED_ROLE && !roles.includes(cfg.REQUIRED_ROLE)) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
+  const hasRole = !cfg.REQUIRED_ROLE || roles.includes(cfg.REQUIRED_ROLE);
+  if (requireRole && !hasRole) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
 
-  return { tid, name: String(payload.preferred_username ?? payload.name ?? '') };
+  return { tid, name: String(payload.preferred_username ?? payload.name ?? ''), hasRole };
 };
 
 export const authenticate = makeAuthenticator(jwks);
