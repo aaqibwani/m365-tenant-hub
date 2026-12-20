@@ -18,7 +18,7 @@ const total = (rows: Row[]) => rows.reduce((sum, r) => sum + r.used, 0);
 const usage =
   (report: string, map: (x: any) => Row, noun: string, idleDays: number): Collector =>
   async (g) => {
-    const rows = (await g.list<any>(`/reports/${report}(period='D30')?$format=application/json`))
+    const rows = (await g.report(`/reports/${report}(period='D30')?$format=text/csv`))
       .filter((x) => !x.isDeleted)
       .map(map);
     const near = rows

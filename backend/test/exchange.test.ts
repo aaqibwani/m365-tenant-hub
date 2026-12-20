@@ -26,7 +26,7 @@ describe('exchange with the worker enabled', () => {
       { id: 'contoso.com', isVerified: true, supportedServices: ['Email'] },
       { id: 'contoso.onmicrosoft.com', isVerified: true, supportedServices: ['Email'] },
     ];
-    const g = { list: async (p: string) => (p.includes('/domains') ? domains : []) } as unknown as Graph;
+    const g = { report: async () => [], list: async (p: string) => (p.includes('/domains') ? domains : []) } as unknown as Graph;
     const out = await exchange(g, 't');
     const value = (label: string) => out.kpis.find((k) => k.label === label)?.value;
 

@@ -17,6 +17,7 @@ function fakeGraph(routes: Record<string, unknown>): Graph {
   return {
     get: async (p: string) => answer(p),
     list: async (p: string) => answer(p) as unknown[],
+    report: async (p: string) => answer(p) as unknown[],
     count: async (p: string) => answer(p) as number,
     batch: async (paths: string[]) => paths.map(answer),
   } as unknown as Graph;
