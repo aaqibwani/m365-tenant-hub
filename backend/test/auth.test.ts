@@ -14,7 +14,7 @@ beforeAll(async () => {
 });
 
 const token = (claims: Record<string, unknown>, iss = `https://login.microsoftonline.com/${tid}/v2.0`) =>
-  new SignJWT({ tid, roles: ['Hub.Reader'], preferred_username: 'l3@contoso.com', ...claims })
+  new SignJWT({ tid, ver: '2.0', roles: ['Hub.Reader'], preferred_username: 'l3@contoso.com', ...claims })
     .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
     .setIssuer(iss)
     .setAudience('test-client')
@@ -24,6 +24,23 @@ const token = (claims: Record<string, unknown>, iss = `https://login.microsofton
 describe('authenticate', () => {
   it('accepts a valid token and returns the tenant', async () => {
     expect(await authenticate(`Bearer ${await token({})}`)).toEqual({ tid, name: 'l3@contoso.com', hasRole: true });
+  });
+
+  it('accepts a valid v1.0 token with the STS issuer', async () => {
+    const issuer = `https://sts.windows.net/${tid}/`;
+    expect(await authenticate(`Bearer ${await token({ ver: '1.0' }, issuer)}`)).toEqual({
+      tid, name: 'l3@contoso.com', hasRole: true,
+    });
+  });
+
+  it('rejects a v1.0 token with the v2.0 issuer', async () => {
+    const bad = await token({ ver: '1.0' });
+    await expect(authenticate(`Bearer ${bad}`)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('rejects an unsupported token version', async () => {
+    const bad = await token({ ver: '3.0' });
+    await expect(authenticate(`Bearer ${bad}`)).rejects.toMatchObject({ status: 401 });
   });
 
   it('rejects a missing header', async () => {
