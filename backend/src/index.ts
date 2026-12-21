@@ -15,7 +15,15 @@ declare module 'fastify' {
 
 await migrate();
 const app = Fastify({ logger: true });
-await app.register(cors, { origin: cfg.FRONTEND_URL });
+await app.register(cors, {
+  origin: (origin, callback) => {
+    const allowed = [
+      cfg.FRONTEND_URL,
+      ...(cfg.CORS_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean),
+    ];
+    callback(null, !origin || allowed.includes(origin));
+  },
+});
 
 const secret = new TextEncoder().encode(cfg.STATE_SECRET);
 

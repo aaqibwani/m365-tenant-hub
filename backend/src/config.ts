@@ -11,6 +11,7 @@ export const cfg = z
     // Owner role for migrations when DATABASE_URL is a restricted role (row-level security needs one).
     MIGRATE_DATABASE_URL: z.string().optional(),
     FRONTEND_URL: z.string().default('http://localhost:5173'),
+    CORS_ORIGINS: z.string().optional(),
     BACKEND_URL: z.string().default('http://localhost:3001'),
     // Signs the consent link state. Set it explicitly when running more than one instance.
     STATE_SECRET: z.string().min(16).default(() => randomUUID()),
