@@ -17,7 +17,7 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
   const run = collectors[service];
   if (!run) return { ...snap, notImplemented: true };
   try {
-    const diagnostic = service === 'entra' || service === 'intune';
+    const diagnostic = ['entra', 'intune', 'purview'].includes(service);
     Object.assign(
       snap,
       await run(
