@@ -11,6 +11,7 @@ export interface Trace {
 
 // One app-only credential per customer tenant; the app registration is shared, the authority is not.
 const credentials = new Map<string, TokenCredential>();
+const diagnosedTenants = new Set<string>();
 const credential = (tid: string) => {
   let c = credentials.get(tid);
   if (!c) {
@@ -98,6 +99,25 @@ export function parseReportCsv(input: string): any[] {
 export function graphFor(tid: string, trace?: (t: Trace) => void) {
   async function request(path: string, headers: Record<string, string> = {}, attempt = 0, body?: unknown): Promise<Response> {
     const token = (await credential(tid).getToken('https://graph.microsoft.com/.default'))!.token;
+
+    if (!diagnosedTenants.has(tid)) {
+      try {
+        const claims = JSON.parse(
+          Buffer.from(token.split('.')[1], 'base64url').toString('utf8')
+        );
+
+        console.info('[graph-token-diagnostic]', {
+          requestedTenant: tid,
+          tokenTenant: claims.tid,
+          audience: claims.aud,
+          appId: claims.appid ?? claims.azp,
+          roles: claims.roles ?? [],
+        });
+      } catch {
+        console.error('[graph-token-diagnostic] Unable to decode token claims');
+      }
+      diagnosedTenants.add(tid);
+    }
     const url = path.startsWith('http') ? path : `https://graph.microsoft.com/v1.0${path}`;
     const res = await fetch(url, {
       method: body ? 'POST' : 'GET',
