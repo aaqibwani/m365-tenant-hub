@@ -17,7 +17,14 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
   const run = collectors[service];
   if (!run) return { ...snap, notImplemented: true };
   try {
-    Object.assign(snap, await run(graphFor(tid), tid));
+    const diagnostic = service === 'entra' || service === 'intune';
+    Object.assign(
+      snap,
+      await run(
+        graphFor(tid, diagnostic ? (t) => console.info(`[graph-collector] ${service}`, t) : undefined),
+        tid,
+      ),
+    );
   } catch (e) {
     console.error(`collector ${service} failed for ${tid}:`, e);
     const status = /Graph (\d{3})/.exec((e as Error).message)?.[1];
