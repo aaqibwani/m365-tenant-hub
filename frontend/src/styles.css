@@ -1050,20 +1050,6 @@ input::placeholder { color: #757575; }
   font-size: 12px;
 }
 
-.kpi-trend {
-  margin: 6px 0 0;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.kpi-trend.trend-up {
-  color: var(--danger, #c0392b);
-}
-
-.kpi-trend.trend-down {
-  color: var(--success, #27ae60);
-}
-
 .insight-stack {
   display: flex;
   flex-direction: column;
@@ -1131,12 +1117,6 @@ input::placeholder { color: #757575; }
   color: var(--text);
   margin-top: 4px;
   padding: 8px;
-}
-
-.maester-summary .maester-failures {
-  margin: 12px 0 0;
-  padding-left: 1.2rem;
-  font-size: 13px;
 }
 
 .lookup-form {

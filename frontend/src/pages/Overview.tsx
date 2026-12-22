@@ -126,7 +126,6 @@ export default function Overview() {
 
   const snaps = q.data?.services ?? [];
   const insights = q.data?.insights ?? [];
-  const maester = q.data?.maester;
 
   const attention = snaps
     .flatMap((snapshot) =>
@@ -202,30 +201,6 @@ export default function Overview() {
 
       {!q.error && <PostureSummary snapshots={snaps} />}
       {!q.error && <GraphEvidence snapshots={snaps} overview />}
-
-      {maester && (
-        <section className="card maester-summary" aria-label="Maester posture">
-          <div className="card-heading">
-            <h2>Configuration posture (Maester)</h2>
-            <span className="caption">
-              Last run {formatRelativeTime(maester.collectedAt) ?? maester.collectedAt}
-            </span>
-          </div>
-          <p className="page-lead">
-            {maester.posturePct}% pass · {maester.failCount} failing · {maester.passCount} passed
-          </p>
-          {maester.topFailures.length > 0 && (
-            <ul className="maester-failures">
-              {maester.topFailures.map((f) => (
-                <li key={f.id}>
-                  <code>{f.id}</code> {f.title}
-                  {f.severity ? ` (${f.severity})` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
 
       {q.isLoading && (
         <>

@@ -10,9 +10,6 @@ export interface Kpi {
   status: Status;
   statusText: string;
   hint: string;
-  /** Compared to an older snapshot when history exists (e.g. 7d). */
-  trend?: 'up' | 'down' | 'flat';
-  trendDetail?: string;
 }
 
 export interface DataTable {
@@ -45,9 +42,6 @@ export interface InsightResult {
 export interface PostureFinding {
   id: string;
   title: string;
-  /** Absent for the original, directly collected Graph checks. */
-  source?: 'worker' | 'snapshot';
-  observedAt?: string;
   refs: string[];
   permissions: string[];
   status: Status;
@@ -65,14 +59,9 @@ export interface DeliveryInput {
   end: string;
 }
 
-export interface DeliveryResult {
-  state: 'matched' | 'notFound' | 'ambiguous' | 'unavailable';
-  status?: string;
-  receivedAt?: string;
-  events?: { at: string; event: string }[];
-  defenderAction?: string;
-  defenderUnavailable?: boolean;
-}
+export type DeliveryResult =
+  | { state: 'matched'; observedAt: string; defenderAction: 'Delivered' | 'Junked' | 'Blocked' | 'Replaced' }
+  | { state: 'notFound' | 'ambiguous' | 'unavailable' };
 
 export interface CorrelatedInsight {
   id: string;
@@ -80,15 +69,6 @@ export interface CorrelatedInsight {
   title: string;
   detail: string;
   services: ServiceKey[];
-}
-
-export interface MaesterSummary {
-  collectedAt: string;
-  passCount: number;
-  failCount: number;
-  skippedCount: number;
-  posturePct: number;
-  topFailures: { id: string; title: string; severity?: string }[];
 }
 
 export interface ServiceSnapshot {
@@ -107,7 +87,6 @@ export interface ServiceSnapshot {
 export interface OverviewPayload {
   services: ServiceSnapshot[];
   insights: CorrelatedInsight[];
-  maester?: MaesterSummary;
 }
 
 export interface UserLookupHit {

@@ -21,7 +21,7 @@ const EXPECT: Record<string, string[]> = {
   getMailboxUsageDetail: ['reportRefreshDate', 'userPrincipalName', 'createdDate', 'storageUsedInBytes', 'issueWarningQuotaInBytes', 'prohibitSendQuotaInBytes', 'prohibitSendReceiveQuotaInBytes', 'lastActivityDate', 'isDeleted'],
   getSharePointSiteUsageDetail: ['reportRefreshDate', 'siteId', 'siteUrl', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
   getOneDriveUsageAccountDetail: ['ownerPrincipalName', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
-  getTeamsTeamActivityDetail: ['teamId', 'teamName', 'teamType', 'lastActivityDate', 'guests', 'activeUsers'],
+  getTeamsTeamActivityDetail: ['teamId', 'teamName', 'teamType', 'lastActivityDate', 'guests', 'activeUsers', 'activeSharedChannels'],
 };
 
 let failures = 0;
@@ -50,5 +50,5 @@ for (const [service, collect] of Object.entries(collectors)) {
     console.log(`  CRASH ${crash}`);
   }
 }
-console.log(failures ? `\n${failures} problem(s). A failed v1.0 Teams report followed by a working beta call is expected.` : '\nAll calls succeeded.');
+console.log(failures ? `\n${failures} problem(s).` : '\nAll calls succeeded.');
 process.exit(failures ? 1 : 0);

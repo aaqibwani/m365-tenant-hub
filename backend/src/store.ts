@@ -42,47 +42,27 @@ export async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promi
 export const saveSnapshot = (tid: string, s: ServiceSnapshot) =>
   withTenant(tid, (c) =>
     c.query('insert into snapshots (tenant_id, service, collected_at, ok, payload) values ($1, $2, $3, $4, $5)', [
-      tid, s.service, s.collectedAt, !s.error, s,
+      tid, s.service, s.collectedAt, !s.error, { ...s, source: 'graph-v1' },
     ]),
   );
+
+// A pre-upgrade snapshot can contain mixed sources, including sample rows in user
+// lookup. Treat it as a cache miss and let the normal first-load path refresh it.
+export function graphSnapshot(payload: ServiceSnapshot & { source?: string }): ServiceSnapshot | undefined {
+  const { source, ...snapshot } = payload;
+  return source === 'graph-v1' ? snapshot : undefined;
+}
 
 export const latest = (tid: string, service: ServiceKey) =>
   withTenant(tid, async (c) => {
     const r = await c.query('select payload from snapshots where tenant_id = $1 and service = $2 order by collected_at desc limit 1', [tid, service]);
-    return r.rows[0]?.payload as ServiceSnapshot | undefined;
+    return r.rows.length ? graphSnapshot(r.rows[0].payload) : undefined;
   });
 
 export const latestAll = (tid: string) =>
   withTenant(tid, async (c) => {
     const r = await c.query('select distinct on (service) payload from snapshots where tenant_id = $1 order by service, collected_at desc', [tid]);
-    return r.rows.map((row) => row.payload as ServiceSnapshot);
-  });
-
-/** Closest snapshot at least `daysAgo` days before now (for week-over-week trends). */
-export const snapshotNearDate = (tid: string, service: ServiceKey, daysAgo: number) =>
-  withTenant(tid, async (c) => {
-    const r = await c.query(
-      `select payload from snapshots
-       where tenant_id = $3 and service = $1 and collected_at <= now() - make_interval(days => $2::int)
-       order by collected_at desc limit 1`,
-      [service, daysAgo, tid],
-    );
-    return r.rows[0]?.payload as ServiceSnapshot | undefined;
-  });
-
-export const saveMaesterRun = (tid: string, payload: unknown, collectedAt: string) =>
-  withTenant(tid, (c) =>
-    c.query('insert into maester_runs (tenant_id, collected_at, payload) values ($1, $2, $3)', [
-      tid,
-      collectedAt,
-      payload,
-    ]),
-  );
-
-export const latestMaester = (tid: string) =>
-  withTenant(tid, async (c) => {
-    const r = await c.query('select collected_at, payload from maester_runs where tenant_id = $1 order by collected_at desc limit 1', [tid]);
-    return r.rows[0] as { collected_at: string; payload: unknown } | undefined;
+    return r.rows.map(row => graphSnapshot(row.payload)).filter((s): s is ServiceSnapshot => s !== undefined);
   });
 
 export const prune = (tid: string) =>

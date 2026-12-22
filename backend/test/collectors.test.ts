@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Graph } from '../src/graph';
 import { teams } from '../src/collectors/teams';
-import { entra, licensing } from '../src/collectors/tenant';
+import { defender, entra, licensing } from '../src/collectors/tenant';
 import { exchange, sharepoint } from '../src/collectors/usage';
 import { cfg } from '../src/config';
 import { present } from '../src/insights/evidence';
@@ -76,7 +76,7 @@ describe('usage collectors', () => {
     expect(out.tables[0].rows[0][0]).toBe('https://contoso.sharepoint.com/sites/b');
   });
 
-  it('reports the Exchange worker as unavailable when it is not configured', async () => {
+  it('returns only report KPIs for baseline Exchange', async () => {
     const g = fakeGraph({
       getMailboxUsageDetail: [
         { userPrincipalName: 'a@contoso.com', storageUsedInBytes: 49 * GB, prohibitSendReceiveQuotaInBytes: 50 * GB, lastActivityDate: ago(1), isDeleted: false },
@@ -84,11 +84,26 @@ describe('usage collectors', () => {
     });
     const out = await exchange(g, 't');
     expect(kpiOf(out, 'Mailboxes at 90% of quota or more').value).toBe('1');
-    expect(kpiOf(out, 'Forwarding and mail flow rules').value).toBe('n/a');
+    expect(out.kpis.map(k => k.label)).toEqual([
+      'Mailboxes at 90% of quota or more', 'Inactive mailboxes, 90 days', 'Total storage used',
+    ]);
   });
 });
 
 describe('tenant collectors', () => {
+  it('does not count unrelated Graph security alerts as Defender for Office 365 findings', async () => {
+    const g = fakeGraph({
+      '/security/incidents': [],
+      '/security/alerts_v2': { value: [
+        { title: 'Mail', severity: 'high', serviceSource: 'microsoftDefenderForOffice365' },
+        { title: 'Cloud', severity: 'high', serviceSource: 'microsoftDefenderForCloud' },
+      ] },
+    });
+    const out = await defender(g, 't');
+    expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
+    expect(out.tables[1].rows).toEqual([['Mail', 'high', 'microsoftDefenderForOffice365']]);
+  });
+
   it('counts SKUs that are nearly out of seats and ignores unlimited plans', async () => {
     const sku = (name: string, enabled: number, used: number) => ({ skuPartNumber: name, prepaidUnits: { enabled }, consumedUnits: used });
     const g = fakeGraph({ '/subscribedSkus': [sku('E5', 100, 98), sku('FREE', 10_000_000, 5), sku('F3', 100, 50)] });
@@ -112,11 +127,14 @@ describe('tenant collectors', () => {
 });
 
 describe('teams', () => {
-  it('falls back to the beta report and finds ownerless, idle and guest teams', async () => {
-    const team = (id: string, last: string, guests = 0) => ({ teamId: id, teamName: `Team ${id}`, teamType: 'Private', lastActivityDate: last, guests, activeUsers: 3 });
+  it('uses the stable activity report to find ownerless, idle and guest teams', async () => {
+    const team = (id: number, last: string, guests = 0) => ({
+      teamId: `00000000-0000-4000-8000-00000000000${id}`, teamName: `Team ${id}`, teamType: 'Private',
+      lastActivityDate: last, guests, activeUsers: 3, activeSharedChannels: 0,
+    });
     const g = fakeGraph({
-      getTeamsTeamActivityDetail: (p: string) => (p.startsWith('https://') ? [team('t1', ago(1), 2), team('t2', ''), team('t3', ago(5))] : new Error('Graph 400')),
-      '/owners': (p: string) => ({ status: 200, body: { value: p.includes('/t2/') ? [] : [{ id: 'u' }] } }),
+      "/reports/getTeamsTeamActivityDetail(period='D90')": [team(1, ago(1), 2), team(2, ago(120)), team(3, ago(5))],
+      '/owners': (p: string) => ({ status: 200, body: { value: p.includes('002/owners') ? [] : [{ id: 'u' }] } }),
       '/appCatalogs/teamsApps': [{ appDefinitions: [{ publishingState: 'submitted' }] }, { appDefinitions: [{ publishingState: 'published' }] }],
     });
     const out = await teams(g, 't');
@@ -124,6 +142,13 @@ describe('teams', () => {
     expect(kpiOf(out, 'Inactive teams, 90 days').value).toBe('1');
     expect(kpiOf(out, 'Teams with guests').value).toBe('1');
     expect(kpiOf(out, 'Custom apps awaiting approval').value).toBe('1');
+  });
+
+  it('does not claim healthy ownership or zero guests when the activity report is unavailable', async () => {
+    const out = await teams(fakeGraph({ '/appCatalogs/teamsApps': [] }), 't');
+    expect(kpiOf(out, 'Teams without an owner').value).toBe('n/a');
+    expect(kpiOf(out, 'Team activity').value).toBe('n/a');
+    expect(kpiOf(out, 'Teams with guests')).toBeUndefined();
   });
 });
 
@@ -145,6 +170,6 @@ describe('sharepoint tenant settings', () => {
     expect(out.kpis.some((k) => k.label.includes('owner'))).toBe(false);
     expect(out.findings).toEqual([]);
     expect(kpiOf(out, 'Tenant external sharing').value).toBe('Anyone');
-    expect(kpiOf(out, 'Tenant storage quota').value).toBe('n/a');
+    expect(out.kpis.some(k => k.label.startsWith('Tenant storage'))).toBe(false);
   });
 });

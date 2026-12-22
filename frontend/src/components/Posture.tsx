@@ -6,8 +6,6 @@ import { Pill, Table, worst } from '../components';
 const rank = { cr: 0, wn: 1, in: 2, ok: 3 };
 const stateLabels = { unavailable: 'Unavailable', incomplete: 'Incomplete', delayed: 'Out of date' };
 const needsReview = (row: PostureFinding) => row.status === 'wn' || row.status === 'cr';
-const sourceLabel = (row: PostureFinding) => row.source === 'worker' ? 'Exchange PowerShell worker'
-  : row.source === 'snapshot' ? 'Graph configuration snapshot' : 'Native Graph';
 
 export function serviceStatus(snapshot: ServiceSnapshot) {
   const status = worst([...snapshot.kpis, ...(snapshot.posture ?? [])]);
@@ -20,7 +18,7 @@ export function PostureSummary({ snapshots }: { snapshots: ServiceSnapshot[] }) 
   return (
     <section className="card posture" aria-label="Configuration and risk insights">
       <h2>Configuration &amp; risk insights</h2>
-      <p className="caption">Select a service to review findings, sources, coverage and next steps.</p>
+      <p className="caption">Select a service to review Microsoft Graph findings, coverage and next steps.</p>
       {visible.map(({ service, posture = [] }) => {
         const reviews = posture.filter(needsReview);
         const unknown = posture.filter(row => row.status === 'in').length;
@@ -50,12 +48,12 @@ export function Posture({ findings }: { findings: PostureFinding[] }) {
     'Data gaps': findings.filter(f => f.state !== 'ready'),
   };
   const visible = options[filter].filter(f =>
-    [f.title, f.detail, f.id, sourceLabel(f), ...f.refs, ...f.permissions].join(' ').toLowerCase().includes(query.toLowerCase().trim())
+    [f.title, f.detail, f.id, ...f.refs, ...f.permissions].join(' ').toLowerCase().includes(query.toLowerCase().trim())
   ).sort((a, b) => rank[a.status] - rank[b.status]);
   return (
     <section ref={section} className="card posture" id="configuration" aria-label="Configuration and risk insights">
       <h2>Configuration &amp; risk insights</h2>
-      <p className="caption">Read-only observations. Related Maester tests are references, not executed tests.</p>
+      <p className="caption">Read-only Microsoft Graph observations. Related Maester tests are references, not executed tests.</p>
       {(findings.length > 3 || query || filter !== 'All') && <div className="posture-tools">
         <div className="filter-chips" role="group" aria-label="Filter configuration checks">
           {Object.entries(options).map(([name, items]) => (
@@ -74,14 +72,12 @@ export function Posture({ findings }: { findings: PostureFinding[] }) {
               <Pill s={f.status}>{f.state === 'ready' ? undefined : stateLabels[f.state]}</Pill>
             </span>
             <span className="posture-detail">{f.detail}</span>
-            <span className="caption">{sourceLabel(f)}{f.observedAt && ` · ${new Date(f.observedAt).toLocaleString()}`}</span>
           </summary>
           <p><strong>Next:</strong> {f.action}</p>
           <p className="caption">{f.coverage}</p>
           {f.table?.rows.length ? <Table t={f.table} /> : null}
-          <p className="caption">{f.source === 'worker' ? 'Exchange application permission' : 'Graph application permissions'}: {f.permissions.join(', ')}
-            {f.source === 'worker' && ' + Exchange read roles'}</p>
-          <p className="caption">{f.source ? 'Check' : 'Feature'}: <code>{f.id}</code>{f.refs.length > 0 && ' · Related tests: '}
+          <p className="caption">Graph application permissions: {f.permissions.join(', ')}</p>
+          <p className="caption">Feature: <code>{f.id}</code>{f.refs.length > 0 && ' · Related tests: '}
             {f.refs.map(ref => ref.startsWith('MP.') ? <span key={ref}>{ref} </span> : (
               <a key={ref} href={`https://maester.dev/docs/tests/${encodeURIComponent(ref)}`} target="_blank" rel="noreferrer">{ref} </a>
             ))}

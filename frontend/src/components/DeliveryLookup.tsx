@@ -4,8 +4,8 @@ import { api } from '../api';
 
 const messages = {
   ambiguous: 'More than one match. Narrow the time range.',
-  notFound: 'No matching trace yet. Check the identifiers and allow for reporting delays.',
-  unavailable: 'Trace unavailable. Check consent, trace provisioning and service availability.',
+  notFound: 'No matching Defender event. Check the identifiers, reporting delay and email coverage.',
+  unavailable: 'Defender evidence unavailable. Check ThreatHunting.Read.All, licensing and service availability.',
 };
 const localTime = (at: Date) => new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
@@ -24,8 +24,8 @@ export function DeliveryLookup() {
     clear();
     const start = Date.parse(value('start'));
     const end = Date.parse(value('end'));
-    if (!(end > start && end <= Date.now() && end - start <= 86400_000 && start >= Date.now() - 90 * 86400_000)) {
-      setError('Choose up to 24 hours in the past 90 days.');
+    if (!(end > start && end <= Date.now() && end - start <= 86400_000 && start >= Date.now() - 30 * 86400_000)) {
+      setError('Choose up to 24 hours in the past 30 days.');
       return;
     }
     const input: DeliveryInput = {
@@ -44,8 +44,8 @@ export function DeliveryLookup() {
 
   return (
     <section className="card delivery-lookup">
-      <h2>Recipient delivery lookup</h2>
-      <p className="sub">Use local time, up to 24 hours in the last 90 days. Trace events do not show current quarantine or release state.</p>
+      <h2>Defender delivery lookup</h2>
+      <p className="sub">Use local time, up to 24 hours in the last 30 days. A Defender event is not a full message trace or current quarantine status.</p>
       <form onSubmit={submit} onChange={clear} onReset={clear} autoComplete="off">
         <fieldset disabled={busy}>
           <label>Internet Message-ID<input name="messageId" required maxLength={512} placeholder="<id@example.com>" /></label>
@@ -59,12 +59,7 @@ export function DeliveryLookup() {
       <div role="status">
         {error && <p>{error}</p>}
         {result && (result.state === 'matched' ? (
-          <>
-            <p><strong>Trace: {result.status}</strong> · Received {result.receivedAt}</p>
-            {result.events?.map(({ event, at }, i) => <div key={i}>{at} · {event}</div>)}
-            {result.defenderAction && <p>Defender delivery action: {result.defenderAction}</p>}
-            {result.defenderUnavailable && <p>No reliable Defender match available.</p>}
-          </>
+          <p><strong>Defender action: {result.defenderAction}</strong> · Observed {result.observedAt}</p>
         ) : <p>{messages[result.state]}</p>)}
       </div>
     </section>

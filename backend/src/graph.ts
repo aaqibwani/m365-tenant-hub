@@ -11,7 +11,6 @@ export interface Trace {
 
 // One app-only credential per customer tenant; the app registration is shared, the authority is not.
 const credentials = new Map<string, TokenCredential>();
-const diagnosedTenants = new Set<string>();
 const credential = (tid: string) => {
   let c = credentials.get(tid);
   if (!c) {
@@ -28,6 +27,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const REPORT_HEADERS: Record<string, string> = {
   'Report Refresh Date': 'reportRefreshDate',
+  'Team Id': 'teamId',
+  'Team ID': 'teamId',
+  'Team Name': 'teamName',
+  'Team type': 'teamType',
+  'Team Type': 'teamType',
+  'Active users': 'activeUsers',
+  'Active Users': 'activeUsers',
+  'Guests': 'guests',
+  'Active Shared Channels': 'activeSharedChannels',
   'Site Id': 'siteId',
   'Site ID': 'siteId',
   'Created Date': 'createdDate',
@@ -96,7 +104,7 @@ export function parseReportCsv(input: string): any[] {
       } else if (key === 'isDeleted') {
         if (!/^(true|false)$/i.test(value)) throw new Error('Invalid Graph deletion flag');
         item[key] = value.toLowerCase() === 'true';
-      } else if (/^-?\d+(?:\.\d+)?$/.test(value)) {
+      } else if (key !== 'teamName' && key !== 'teamId' && /^-?\d+(?:\.\d+)?$/.test(value)) {
         item[key] = Number(value);
       } else {
         item[key] = value;
@@ -106,11 +114,16 @@ export function parseReportCsv(input: string): any[] {
   });
 }
 
-const root = 'https://graph.microsoft.com/';
+const root = 'https://graph.microsoft.com/v1.0/';
+
+function graphUrl(path: string) {
+  const url = new URL(path.startsWith('/') ? root + path.slice(1) : path);
+  if (!url.href.startsWith(root)) throw new Error('Invalid Graph endpoint');
+  return url.href;
+}
 
 export async function graphPages<T>(path: string, load: (path: string) => Promise<unknown>): Promise<T[]> {
-  const prefix = path.startsWith(`${root}beta/`) ? `${root}beta/` : `${root}v1.0/`;
-  const collection = new URL(path.startsWith('/') ? prefix + path.slice(1) : path).pathname;
+  const collection = new URL(graphUrl(path)).pathname;
   const seen = new Set<string>();
   const out: T[] = [];
   let next = path;
@@ -122,7 +135,7 @@ export async function graphPages<T>(path: string, load: (path: string) => Promis
     out.push(...page.value);
     const link = page['@odata.nextLink'];
     if (link === undefined || link === null) return out;
-    if (typeof link !== 'string' || !link.startsWith(prefix) || new URL(link).pathname !== collection) {
+    if (typeof link !== 'string' || !link.startsWith(root) || new URL(link).pathname !== collection) {
       throw new Error('Invalid Graph continuation');
     }
     next = link;
@@ -131,35 +144,25 @@ export async function graphPages<T>(path: string, load: (path: string) => Promis
 
 export function graphFor(tid: string, trace?: (t: Trace) => void) {
   async function request(path: string, headers: Record<string, string> = {}, attempt = 0, body?: unknown): Promise<Response> {
+    const url = graphUrl(path);
     const token = (await credential(tid).getToken('https://graph.microsoft.com/.default'))!.token;
-
-    if (!diagnosedTenants.has(tid)) {
-      try {
-        const claims = JSON.parse(
-          Buffer.from(token.split('.')[1], 'base64url').toString('utf8')
-        );
-
-        console.info('[graph-token-diagnostic]', {
-          requestedTenant: tid,
-          tokenTenant: claims.tid,
-          audience: claims.aud,
-          appId: claims.appid ?? claims.azp,
-          roles: claims.roles ?? [],
-        });
-      } catch {
-        console.error('[graph-token-diagnostic] Unable to decode token claims');
-      }
-      diagnosedTenants.add(tid);
-    }
-    const url = path.startsWith('/') ? `${root}v1.0${path}` : path;
-    if (!url.startsWith(root)) throw new Error('Invalid Graph endpoint');
-    const res = await fetch(url, {
+    const report = headers.Accept === 'text/csv' && url.startsWith(`${root}reports/`);
+    let res = await fetch(url, {
       method: body ? 'POST' : 'GET',
-      redirect: url.startsWith(`${root}v1.0/admin/configurationManagement/`) ? 'error' : 'follow',
+      redirect: report ? 'manual' : 'error',
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });
+    // Usage reports return a short-lived Microsoft download link. Never forward the Graph token.
+    if (report && res.status === 302) {
+      const download = new URL(res.headers.get('location') ?? '');
+      if (download.protocol !== 'https:' || download.username || download.password || download.port ||
+          !/^reports[a-z0-9-]*\.office(?:365)?\.com$/i.test(download.hostname)) {
+        throw new Error('Invalid report redirect');
+      }
+      res = await fetch(download, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    }
     if ((res.status === 429 || res.status === 503) && attempt < 3) {
       const delay = Number(res.headers.get('retry-after') ?? 2 ** attempt);
       if (!Number.isFinite(delay) || delay < 0 || delay > 60) throw new Error('Graph retry deferred');
@@ -211,7 +214,11 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
     async batch<T = any>(paths: string[]) {
       const out: { status: number; body: T }[] = [];
       for (let i = 0; i < paths.length; i += 20) {
-        const requests = paths.slice(i, i + 20).map((url, n) => ({ id: String(n), method: 'GET', url }));
+        const requests = paths.slice(i, i + 20).map((url, n) => {
+          if (!url.startsWith('/') || url.startsWith('//')) throw new Error('Invalid Graph batch path');
+          graphUrl(url);
+          return { id: String(n), method: 'GET', url };
+        });
         const { responses } = await call('/$batch', {}, 0, { requests });
         if (!Array.isArray(responses) || responses.length !== requests.length) throw new Error('Incomplete Graph batch');
         for (const r of responses) {

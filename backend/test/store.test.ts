@@ -15,7 +15,7 @@ describe.skipIf(!admin)('store on Postgres', () => {
     await c.connect();
     await c.query(`do $$ begin if not exists (select from pg_roles where rolname = 'hub_app') then create role hub_app login password 'hub_app'; end if; end $$`);
     await c.query(
-      'grant select, insert, update, delete on tenants, snapshots, maester_runs, insight_history to hub_app; grant usage on all sequences in schema public to hub_app',
+      'grant select, insert, update, delete on tenants, snapshots, insight_history to hub_app; grant usage on all sequences in schema public to hub_app',
     );
     await c.end();
 

@@ -28,6 +28,10 @@ describe('authenticate', () => {
     expect(canTrace(user)).toBe(false);
     cfg.GRAPH_INSIGHTS[tid] = ['I15'];
     try {
+      expect(canTrace(user)).toBe(false);
+      cfg.GRAPH_INSIGHTS[tid] = ['defenderDelivery'];
+      expect(canTrace(user)).toBe(false);
+      cfg.GRAPH_INSIGHTS[tid] = ['I15', 'defenderDelivery'];
       expect(canTrace(user)).toBe(true);
       expect(canTrace({ ...user, tid: 'other' })).toBe(false);
       expect(canTrace(await authenticate(`Bearer ${await token({})}`))).toBe(false);

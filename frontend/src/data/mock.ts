@@ -49,7 +49,7 @@ export const mockClient: DashboardClient = {
   isDemo: true,
 
   async getOverview(): Promise<OverviewPayload> {
-    return { services: demoSnapshots, insights: [], maester: undefined };
+    return { services: demoSnapshots, insights: [] };
   },
 
   async lookupUser(upn: string) {

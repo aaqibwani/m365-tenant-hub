@@ -12,15 +12,6 @@ const validatedFeatures = z.string().default('{}').transform((value, ctx) => {
   }
 });
 
-const exchangeSources = z.string().default('{}').transform((value, ctx) => {
-  try {
-    return z.record(z.string().uuid().toLowerCase(), z.enum(['worker', 'snapshot'])).parse(JSON.parse(value || '{}'));
-  } catch {
-    ctx.addIssue({ code: 'custom', message: 'Expected a JSON map of tenant UUIDs to worker or snapshot' });
-    return z.NEVER;
-  }
-});
-
 export const cfg = z
   .object({
     PORT: z.coerce.number().default(3001),
@@ -41,10 +32,6 @@ export const cfg = z
     COLLECT_MINUTES: z.coerce.number().positive().default(30),
     REFRESH_COOLDOWN_SECONDS: z.coerce.number().default(60),
     RETENTION_DAYS: z.coerce.number().default(90),
-    EXO_PFX_PATH: z.string().optional(),
-    EXCHANGE_CONFIG_SOURCES: exchangeSources,
-    // Opt in to the SharePoint admin REST API for the tenant storage quota (needs CLIENT_CERT_PATH).
-    SPO_ADMIN_API: z.string().default('false').transform((v) => v === 'true'),
   })
   .parse(process.env);
 

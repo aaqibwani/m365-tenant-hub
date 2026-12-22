@@ -37,8 +37,12 @@ services:
     buildCommand: npm ci && npm run build -w frontend
     staticPublishPath: frontend/dist
     envVars:
+      # The SPA and API share one public Entra application ID. Never expose CLIENT_SECRET.
       - key: VITE_CLIENT_ID
-        sync: false
+        fromService:
+          name: m365-tenant-hub-api
+          type: web
+          envVarKey: CLIENT_ID
       - key: VITE_API_URL
         fromService:
           name: m365-tenant-hub-api

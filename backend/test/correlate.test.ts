@@ -42,7 +42,7 @@ describe('correlateInsights', () => {
     }
   });
 
-  it('flags external forward with weak DMARC', () => {
+  it('does not derive new alerts from retired Exchange signals', () => {
     const insights = correlateInsights([
       snap({
         service: 'exchange',
@@ -52,6 +52,6 @@ describe('correlateInsights', () => {
         ],
       }),
     ]);
-    expect(insights.some((i) => i.id === 'bec-dmarc-forward')).toBe(true);
+    expect(insights).toEqual([]);
   });
 });

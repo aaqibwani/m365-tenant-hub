@@ -1,41 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Graph } from '../src/graph';
+import * as graph from '../src/graph';
+import { collect } from '../src/collectors';
+import { cfg } from '../src/config';
+import { graphSnapshot } from '../src/store';
 
-vi.mock('../src/collectors/exchangeRisk', () => ({
-  exchangeRisk: async () => ({
-    forwarding: [{ upn: 'b@contoso.com', target: 'me@gmail.com' }],
-    rules: [],
-    sharedSignIn: ['svc@contoso.com'],
-    dkim: [{ domain: 'contoso.com', enabled: false }],
-    connectors: [{ name: 'Partner', type: 'Partner' }],
-    failed24h: 12,
-    pending24h: 3,
-  }),
-}));
+describe('Graph-only service collection', () => {
+  it('preserves native mailbox checks on report denial without other data sources', async () => {
+    const tid = '11111111-1111-4111-8111-111111111111';
+    const report = vi.fn().mockRejectedValue(new Error('Graph 403'));
+    const list = vi.fn().mockResolvedValue([]);
+    const spy = vi.spyOn(graph, 'graphFor').mockReturnValue({ report, list } as unknown as graph.Graph);
+    cfg.GRAPH_INSIGHTS[tid] = ['sharedSignIn'];
+    try {
+      const out = await collect(tid, 'exchange');
+      expect(report.mock.calls).toEqual([["/reports/getMailboxUsageDetail(period='D30')?$format=text/csv"]]);
+      expect(list.mock.calls).toEqual([['/users?$select=id,accountEnabled,mail,userType&$top=999']]);
+      expect(out.kpis).toMatchObject([{ label: 'Mailboxes usage', value: 'n/a' }]);
+      expect(out.tables).toEqual([]);
+      expect(out.posture?.map(f => f.id)).toEqual(['sharedSignIn']);
+    } finally {
+      spy.mockRestore();
+      delete cfg.GRAPH_INSIGHTS[tid];
+    }
+  });
 
-vi.mock('node:dns/promises', () => ({
-  resolveTxt: async (name: string) =>
-    name === '_dmarc.contoso.com' ? [['v=DMARC1; p=none']] : name === 'contoso.com' ? [['v=spf1 -all']] : [],
-}));
-
-import { exchange } from '../src/collectors/usage';
-
-describe('exchange with the worker enabled', () => {
-  it('combines worker findings with DNS-based email authentication checks', async () => {
-    const domains = [
-      { id: 'contoso.com', isVerified: true, supportedServices: ['Email'] },
-      { id: 'contoso.onmicrosoft.com', isVerified: true, supportedServices: ['Email'] },
-    ];
-    const g = { report: async () => [], list: async (p: string) => (p.includes('/domains') ? domains : []) } as unknown as Graph;
-    const out = await exchange(g, 't');
-    const value = (label: string) => out.kpis.find((k) => k.label === label)?.value;
-
-    expect(value('Domains without DMARC enforcement')).toBe('1');
-    expect(value('Domains without SPF')).toBe('0');
-    expect(value('Domains without DKIM signing')).toBe('1');
-    expect(value('Shared mailboxes with sign-in')).toBe('1');
-    expect(value('Inbound connectors to review')).toBe('1');
-    expect(value('Failed messages, 24h')).toBe('12');
-    expect(out.tables.map((t) => t.title)).toContain('Email authentication by domain');
+  it('treats legacy mixed snapshots as cache misses for dashboard and user lookup', () => {
+    const old = { service: 'exchange' as const, collectedAt: new Date().toISOString(), kpis: [],
+      tables: [{ title: 'External forwarding', columns: ['Mailbox'], rows: [['old@example.org']] }] };
+    expect(graphSnapshot(old)).toBeUndefined();
+    const current = { ...old, tables: [] };
+    expect(graphSnapshot({ ...current, source: 'graph-v1' })).toEqual(current);
   });
 });

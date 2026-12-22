@@ -1,5 +1,48 @@
-import { describe, expect, it } from 'vitest';
-import { graphPages, parseReportCsv } from '../src/graph';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { graphFor, graphPages, parseReportCsv } from '../src/graph';
+
+const { getToken } = vi.hoisted(() => ({ getToken: vi.fn(async () => ({ token: 'fixture' })) }));
+vi.mock('@azure/identity', () => ({
+  ClientSecretCredential: class { getToken = getToken; },
+  ClientCertificateCredential: class { getToken = getToken; },
+}));
+
+describe('Graph-only network boundary', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+  it('rejects non-Graph and beta requests before authentication', async () => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    for (const path of ['https://other.example/v1.0/users', 'https://graph.microsoft.com/beta/users', '/../beta/users']) {
+      await expect(graphFor('test').get(path)).rejects.toThrow('Invalid Graph endpoint');
+      await expect(graphFor('test').batch([path])).rejects.toThrow('Invalid Graph');
+    }
+    expect(getToken).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('downloads Graph usage CSV without passing the application credential to the report host', async () => {
+    const csv = 'Team Name,Team Id,Team Type,Active Users,Guests,Active Shared Channels\n123,abc,Private,7,3,2';
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.redirect('https://reports.office.com/data/download/test', 302))
+      .mockResolvedValueOnce(new Response(csv));
+    vi.stubGlobal('fetch', request);
+    const rows = await graphFor('test').report("/reports/getTeamsTeamActivityDetail(period='D90')");
+    expect(rows).toEqual([{ teamName: '123', teamId: 'abc', teamType: 'Private', activeUsers: 7, guests: 3, activeSharedChannels: 2 }]);
+    expect(getToken).toHaveBeenCalledWith('https://graph.microsoft.com/.default');
+    expect(request.mock.calls[0][0]).toMatch(/^https:\/\/graph\.microsoft\.com\/v1\.0\/reports\//);
+    expect(request.mock.calls[0][1].redirect).toBe('manual');
+    expect(request.mock.calls[1][1].headers).toBeUndefined();
+  });
+
+  it.each(['http://reports.office.com/file', 'https://reports.office.com.invalid/file', 'https://localhost/data'])(
+    'rejects unexpected download destinations: %s', async url => {
+      const request = vi.fn().mockResolvedValueOnce(Response.redirect(url, 302));
+      vi.stubGlobal('fetch', request);
+      await expect(graphFor('test').report('/reports/sample')).rejects.toThrow('Invalid report redirect');
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+});
 
 describe('Graph report evidence', () => {
   it('preserves report dates, site IDs and both primary thresholds', () => {

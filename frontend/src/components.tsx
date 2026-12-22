@@ -171,11 +171,6 @@ export function KpiCard({ k }: { k: Kpi }) {
         <StatusChip status={k.status}>{k.statusText}</StatusChip>
       </div>
       <strong className="kpi-value">{k.value}</strong>
-      {k.trend && k.trendDetail && (
-        <p className={`kpi-trend trend-${k.trend}`} title={k.trendDetail}>
-          {k.trend === 'up' ? '↑' : k.trend === 'down' ? '↓' : '→'} {k.trendDetail}
-        </p>
-      )}
       <p className="kpi-hint">{k.hint}</p>
     </article>
   );

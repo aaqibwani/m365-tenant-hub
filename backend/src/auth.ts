@@ -9,7 +9,7 @@ export interface User {
 }
 
 export const canTrace = (user: User) =>
-  user.hasRole && user.hasTraceRole === true && enabled(user.tid, 'I15');
+  user.hasRole && user.hasTraceRole === true && enabled(user.tid, 'I15') && enabled(user.tid, 'defenderDelivery');
 
 const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });

@@ -99,12 +99,6 @@ export const health: Collector = async (g) => {
   };
 };
 
-const MAIL_ALERT_SOURCES = new Set([
-  'microsoftDefenderForOffice365',
-  'microsoftDefenderForCloud',
-  'microsoftThreatExperts',
-]);
-
 export const defender: Collector = async (g) => {
   const [open, alertsPage] = await Promise.all([
     g.list<any>("/security/incidents?$filter=status eq 'active'&$top=50"),
@@ -117,7 +111,7 @@ export const defender: Collector = async (g) => {
   const high = open.filter((i) => i.severity === 'high');
   const rank = (s: string) => ['high', 'medium', 'low', 'informational'].indexOf(s);
   const alerts = alertsPage?.value ?? [];
-  const mailAlerts = alerts.filter((a) => MAIL_ALERT_SOURCES.has(String(a.serviceSource)));
+  const mailAlerts = alerts.filter((a) => a.serviceSource === 'microsoftDefenderForOffice365');
   const tables = [
     {
       title: 'Open incidents (Defender XDR)',
@@ -137,8 +131,9 @@ export const defender: Collector = async (g) => {
       kpi('Open incidents', open.length, high.length ? 'cr' : level(open.length), high.length ? `${high.length} high` : 'Review', 'Active incidents across Defender XDR'),
       kpi('High-severity incidents', high.length, level(high.length, 'cr'), 'Investigate', 'Triage these first'),
       alertsPage === null
-        ? na('Open M365 security alerts', 'Needs SecurityAlert.Read.All')
-        : kpi('Open email-related alerts', mailAlerts.length, level(mailAlerts.length), 'Review', 'Filtered from alerts_v2 by Office 365 sources (ORCA-style mail threats)'),
+        ? na('Open Defender for Office 365 alerts', 'Needs SecurityAlert.Read.All')
+        : kpi('Open Defender for Office 365 alerts', mailAlerts.length, level(mailAlerts.length), 'Review',
+            `Among the ${alerts.length} most recent open alerts across Defender services`),
     ],
     tables,
   };
