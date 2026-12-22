@@ -17,7 +17,10 @@ Application (app-only) permissions unless noted. *Freshness* is typical lag for 
 | Feature / KPI | Permission | License | Freshness | Maester IDs |
 |---------------|------------|---------|-----------|-------------|
 | Mailbox / site / OneDrive quota | `Reports.Read.All` | M365 | 24–48h | — |
-| Teams activity & ownerless | `Reports.Read.All`, `Group.Read.All` | M365 | 24–48h | MT.1055 |
+| User mailbox total; site total and activity | `Reports.Read.All` | M365 | 24–48h | — |
+| Team total and activity | `Team.ReadBasic.All` for current inventory, `Reports.Read.All` for activity and report-only fallback | M365 | Inventory at collection; activity 24–48h | — |
+| Teams without owners | `Reports.Read.All`, `Group.Read.All` | M365 | 24–48h | MT.1055 |
+| Entra total, disabled, guest and active users | `User.Read.All`; add `AuditLog.Read.All` for activity | Entra ID P1/P2 for sign-in activity | Directory at collection; sign-ins may lag | — |
 | High-risk users | `IdentityRiskyUser.Read.All` | Entra ID P2 | Near real-time | MT.1260, MT.1273 |
 | Users without MFA | `AuditLog.Read.All` | — | Daily | MT.1006–MT.1007 |
 | App credential expiry | `Application.Read.All` | — | Near real-time | MT.1199, MT.1057 |

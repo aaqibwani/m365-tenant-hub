@@ -2,6 +2,7 @@ import type { Status } from '@hub/shared';
 import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
+import { mailboxCount, usageInventory } from './inventory';
 import { daysSince, kpi, level, na, pct, safe, size, type Collector } from './kit';
 
 interface Row {
@@ -17,13 +18,15 @@ const total = (rows: Row[]) => rows.reduce((sum, r) => sum + r.used, 0);
 const usage =
   (report: string, map: (x: any) => Row, noun: string, idleDays: number, service?: 'exchange' | 'sharepoint'): Collector =>
   async (g, tid) => {
-    const source = await safe(() => g.report(`/reports/${report}(period='D30')?$format=text/csv`));
+    const period = service === 'sharepoint' ? 'D180' : 'D30';
+    const source = await safe(() => g.report(`/reports/${report}(period='${period}')?$format=text/csv`));
+    const inventory = service === 'sharepoint' ? usageInventory('sites', source) : [];
     const id = service === 'exchange' ? 'I14' : 'I06';
     const findings = service ? await measure(tid, id, async () => source?.length
       ? capacity(tid, service, source)
       : unavailable(id, 'Verify Reports.Read.All and the report refresh.')) : [];
     if (!source?.length || findings[0]?.evidence.state === 'delayed') {
-      return { findings, kpis: [na(`${noun} usage`, 'No current report rows. Verify Reports.Read.All and report availability.')], tables: [] };
+      return { findings, kpis: [...inventory, na(`${noun} usage`, 'No current report rows. Verify Reports.Read.All and report availability.')], tables: [] };
     }
     const rows = source
       .filter((x) => !x.isDeleted)
@@ -33,18 +36,21 @@ const usage =
       .map((r) => ({ ...r, p: pct(r.used, r.quota) }))
       .filter((r) => r.used >= 0.9 * r.quota)
       .sort((a, b) => b.p - a.p);
-    const idle = rows.filter((r) => daysSince(r.last) > idleDays);
+    const idle = rows.filter((r) => r.last && daysSince(r.last) > idleDays);
     const lower = noun.toLowerCase();
     const limit = service === 'sharepoint' ? 'reported allocation' : 'quota';
     const label = `${noun} at 90% of ${limit} or more`;
     return {
       findings,
       kpis: [
+        ...inventory,
         !measured.length ? na(label, 'No usable storage measurements and positive limits.')
           : kpi(label, near.length, level(near.length), `${near.filter((r) => r.used >= r.quota).length} at limit`,
             `Measured ${measured.length}/${rows.length}. ` + (service === 'sharepoint'
               ? 'Enforcement and tenant headroom are unknown.' : 'A full quota blocks new content or mail')),
-        kpi(`Inactive ${lower}, ${idleDays} days`, idle.length, 'in', 'Reclaim', `${size(total(idle))} held`),
+        ...(service === 'sharepoint' ? [] : [
+          kpi(`Inactive ${lower}, ${idleDays} days`, idle.length, 'in', 'Reclaim', `${size(total(idle))} held`),
+        ]),
         kpi('Total storage used', size(total(rows)), 'in', 'Info', `Across ${rows.length} ${lower}`),
       ],
       tables: [
@@ -72,13 +78,18 @@ export const onedrive = usage(
   90,
 );
 
-export const exchange = usage(
+const mailboxes = usage(
   'getMailboxUsageDetail',
   (x) => ({ owner: x.userPrincipalName || 'Unavailable', used: x.storageUsedInBytes, quota: x.prohibitSendReceiveQuotaInBytes, last: x.lastActivityDate }),
   'Mailboxes',
   90,
   'exchange',
 );
+
+export const exchange: Collector = async (g, tid) => {
+  const [out, total] = await Promise.all([mailboxes(g, tid), mailboxCount(g)]);
+  return { ...out, kpis: [total, ...out.kpis] };
+};
 
 const SHARING: Record<string, [string, Status, string]> = {
   externalUserAndGuestSharing: ['Anyone', 'wn', 'Anyone links are allowed tenant-wide'],

@@ -18,10 +18,11 @@ if (cfg.GRAPH_INSIGHTS[tid.toLowerCase()]?.length) {
 
 // Fields the collectors read from each usage report.
 const EXPECT: Record<string, string[]> = {
+  getMailboxUsageMailboxCounts: ['reportRefreshDate', 'reportDate', 'total'],
   getMailboxUsageDetail: ['reportRefreshDate', 'userPrincipalName', 'createdDate', 'storageUsedInBytes', 'issueWarningQuotaInBytes', 'prohibitSendQuotaInBytes', 'prohibitSendReceiveQuotaInBytes', 'lastActivityDate', 'isDeleted'],
   getSharePointSiteUsageDetail: ['reportRefreshDate', 'siteId', 'siteUrl', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
   getOneDriveUsageAccountDetail: ['ownerPrincipalName', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
-  getTeamsTeamActivityDetail: ['teamId', 'teamName', 'teamType', 'lastActivityDate', 'guests', 'activeUsers', 'activeSharedChannels'],
+  getTeamsTeamActivityDetail: ['reportRefreshDate', 'teamId', 'teamName', 'teamType', 'lastActivityDate', 'guests', 'activeUsers', 'activeSharedChannels'],
 };
 
 let failures = 0;

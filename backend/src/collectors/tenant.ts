@@ -1,12 +1,14 @@
 import { daysLeft, kpi, level, na, safe, type Collector } from './kit';
 import { entraCaPosture, entraSignInAggregates } from './entraExtended';
+import { userInventory } from './inventory';
 import { enabled } from '../config';
 import { compliance } from '../insights/compliance';
 import { measure } from '../insights/evidence';
 import { signInClusters } from '../insights/signins';
 
 export const entra: Collector = async (g, tid) => {
-  const [risky, noMfa, apps, signIns, ca, findings] = await Promise.all([
+  const [inventory, risky, noMfa, apps, signIns, ca, findings] = await Promise.all([
+    userInventory(g),
     safe(() => g.count("/identityProtection/riskyUsers?$filter=riskLevel eq 'high' and riskState eq 'atRisk'")),
     safe(() => g.list<any>('/reports/authenticationMethods/userRegistrationDetails?$filter=isMfaRegistered eq false')),
     safe(() => g.list<any>('/applications?$select=displayName,passwordCredentials,keyCredentials&$top=999')),
@@ -27,6 +29,7 @@ export const entra: Collector = async (g, tid) => {
   return {
     findings,
     kpis: [
+      ...inventory,
       risky === null
         ? na('High-risk users', 'Needs Entra ID P2 and IdentityRiskyUser.Read.All')
         : kpi('High-risk users', risky, level(risky, 'cr'), 'Investigate', 'At risk and unresolved'),

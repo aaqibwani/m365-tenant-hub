@@ -27,6 +27,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const REPORT_HEADERS: Record<string, string> = {
   'Report Refresh Date': 'reportRefreshDate',
+  'Report Date': 'reportDate',
+  'Total': 'total',
   'Team Id': 'teamId',
   'Team ID': 'teamId',
   'Team Name': 'teamName',

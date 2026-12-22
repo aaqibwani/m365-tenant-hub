@@ -96,12 +96,14 @@ All permissions are **application** (app-only) unless noted. KPIs show `n/a` whe
 
 No mail content, hunting, site-wide or write permission is needed for I14, I06, I02 or I07. Feature flags control the Hub's use of permissions; they do not grant or revoke Entra consent.
 
-### Baseline (original collectors)
+### Baseline collectors
 
 | Permission | Purpose |
 |------------|---------|
-| `Reports.Read.All` | Mailbox, SharePoint, OneDrive, Teams usage reports |
-| `AuditLog.Read.All` | MFA registration report; sign-in log aggregates (24h sample) |
+| `Reports.Read.All` | User mailbox count; mailbox, SharePoint, OneDrive and Teams usage reports |
+| `Team.ReadBasic.All` | Current Teams inventory; without it, the total is limited to the usage report |
+| `User.Read.All` | Entra user inventory, disabled accounts and guests |
+| `AuditLog.Read.All` | Active users by successful sign-in (Entra ID P1/P2), MFA registration report and sign-in log aggregates (24h sample) |
 | `Policy.Read.All` | Conditional Access policy list |
 | `Application.Read.All` | App registration credential expiry |
 | `IdentityRiskyUser.Read.All` | High-risk users (Entra ID P2) |
@@ -116,6 +118,17 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `AppCatalog.Read.All` | Custom Teams apps awaiting approval |
 | `eDiscovery.Read.All` | eDiscovery cases |
 | `SharePointTenantSettings.Read.All` | Tenant external sharing level |
+
+### Service overview
+
+These 11 metrics run on the normal service refresh, without a `GRAPH_INSIGHTS` flag. Grant the relevant Microsoft Graph **application** permissions above with admin consent on the existing Entra app. After deploying both services, refresh the four service pages to replace cached snapshots.
+
+- **Exchange Online:** Total user mailboxes is the newest daily `Total` in [mailbox usage counts](https://learn.microsoft.com/graph/api/reportroot-getmailboxusagemailboxcounts?view=graph-rest-1.0) (`D7`), not the sum of the week or an inventory of all mailbox types.
+- **SharePoint Online:** Total, active and inactive sites cover non-deleted rows in the [site usage report](https://learn.microsoft.com/graph/api/reportroot-getsharepointsiteusagedetail?view=graph-rest-1.0) (`D180`). This does not require `Sites.Read.All`.
+- **Teams:** Total teams comes from [the current team list](https://learn.microsoft.com/graph/api/teams-list?view=graph-rest-1.0). Active and inactive counts use matching team IDs in the [team activity report](https://learn.microsoft.com/graph/api/reportroot-getteamsteamactivitydetail?view=graph-rest-1.0) (`D180`). Hidden or unmatched IDs have unknown activity. If the list is unavailable, the overview identifies the report-only scope. If only the report is unavailable, the inventory total remains available.
+- **Entra ID:** Total, active, disabled and guest users come from [the user list](https://learn.microsoft.com/graph/api/user-list?view=graph-rest-1.0). The total includes guests and shows the enabled count separately. Active means enabled with a successful interactive or non-interactive sign-in during the selected interval (`signInActivity.lastSuccessfulSignInDateTime`). Guests can be active or disabled. If sign-in access is denied, the collector retries the directory read without activity.
+
+Choose **30, 90 (default) or 180 days** on the service page without another Graph request. Teams and SharePoint use calendar dates ending on the report refresh date; Entra uses elapsed time at collection. Missing or invalid dates are unknown, not inactive. Activity counts can therefore add up to less than the total. Unavailable measurements and reports over 72 hours old show `n/a` at collection. The selector only changes the overview, not fixed-window detail tables or posture checks.
 
 ### Configuration & risk insights (native Graph)
 

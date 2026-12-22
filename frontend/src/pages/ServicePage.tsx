@@ -1,4 +1,5 @@
-import { SERVICES, type ServiceSnapshot } from '@hub/shared';
+import { useState } from 'react';
+import { ACTIVITY_WINDOWS, SERVICES, type ActivityDays, type Kpi } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
@@ -9,6 +10,39 @@ import { Posture, serviceStatus } from '../components/Posture';
 import {
   Header, KpiCard, Table, StatePanel, Pill,
 } from '../components';
+
+function ServiceOverview({ metrics }: { metrics: Kpi[] }) {
+  const [days, setDays] = useState<ActivityDays>(90);
+  return (
+    <section className="section-block">
+      <div className="section-heading section-heading-wrap">
+        <h2>Service overview</h2>
+        {metrics.some(k => k.activityCounts) && (
+          <div className="filter-chips" role="group" aria-label="Activity window">
+            {ACTIVITY_WINDOWS.map(windowDays => (
+              <button
+                key={windowDays}
+                type="button"
+                className={`filter-chip${days === windowDays ? ' active' : ''}`}
+                aria-pressed={days === windowDays}
+                onClick={() => setDays(windowDays)}
+              >
+                {windowDays} days
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="kpi-grid service-overview" aria-live="polite">
+        {metrics.map(k => (
+          <KpiCard key={k.label} k={k.activityCounts
+            ? { ...k, value: String(k.activityCounts[days]), statusText: `${days} days` }
+            : k} />
+        ))}
+      </div>
+    </section>
+  );
+}
 
 export default function ServicePage() {
   const { key = '' } = useParams();
@@ -48,6 +82,8 @@ export default function ServicePage() {
   }
 
   const snapshot = q.data;
+  const overview = snapshot?.kpis.filter(k => k.overview) ?? [];
+  const indicators = snapshot?.kpis.filter(k => !k.overview) ?? [];
   const waiting = !!snapshot?.pending && !snapshot.kpis.length;
   const status = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
@@ -135,6 +171,9 @@ export default function ServicePage() {
 
       {waiting && <StatePanel state="loading" />}
 
+      {!q.error && !snapshot?.error && !snapshot?.notImplemented && overview.length > 0 && (
+        <ServiceOverview key={svc.key} metrics={overview} />
+      )}
       {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
       {!q.error && !!snapshot?.posture?.length && <Posture key={svc.key} findings={snapshot.posture} />}
       {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
@@ -151,9 +190,9 @@ export default function ServicePage() {
               </div>
             </div>
 
-            {snapshot.kpis.length ? (
+            {indicators.length ? (
               <div className="kpi-grid">
-                {snapshot.kpis.map((kpi) => (
+                {indicators.map((kpi) => (
                   <KpiCard key={kpi.label} k={kpi} />
                 ))}
               </div>

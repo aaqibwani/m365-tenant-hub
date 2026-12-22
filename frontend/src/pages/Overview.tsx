@@ -488,14 +488,16 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
             );
           }
 
+          const metricLabel = kpi.activityCounts ? `${kpi.label} (90d)` : kpi.label;
           return (
             <Link
               className="job-metric job-metric-link"
               key={key}
               to={`${servicePath}#${kpiAnchorId(kpi.label)}`}
-              aria-label={`${label(snapshot.service)}: ${kpi.label}, ${kpi.value}`}
+              aria-label={`${label(snapshot.service)}: ${metricLabel}, ${kpi.value}. ${kpi.hint}`}
+              title={`${metricLabel}: ${kpi.hint}`}
             >
-              <span className="job-metric-label" title={kpi.label}>{kpi.label}</span>
+              <span className="job-metric-label">{metricLabel}</span>
               <strong className={`job-metric-value ${KPI_TONE[kpi.status]}`}>{kpi.value}</strong>
             </Link>
           );

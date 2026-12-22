@@ -61,6 +61,7 @@ describe('opt-in Graph collection', () => {
 describe('usage collectors', () => {
   it('flags sites near quota and inactive sites, and ignores deleted ones', async () => {
     const site = (n: string, usedGb: number, last: string, isDeleted = false) => ({
+      siteId: n, reportRefreshDate: ago(0),
       siteUrl: `https://contoso.sharepoint.com/sites/${n}`,
       storageUsedInBytes: usedGb * GB,
       storageAllocatedInBytes: 100 * GB,
@@ -72,7 +73,9 @@ describe('usage collectors', () => {
     });
     const out = await sharepoint(g, 't');
     expect(kpiOf(out, 'Sites at 90% of reported allocation or more')).toMatchObject({ value: '2', statusText: '1 at limit' });
-    expect(kpiOf(out, 'Inactive sites, 180 days').value).toBe('1');
+    expect(out.kpis.filter(k => k.overview).map(k => [k.label, k.value])).toEqual([
+      ['Total sites', '3'], ['Active sites', '2'], ['Inactive sites', '1'],
+    ]);
     expect(out.tables[0].rows[0][0]).toBe('https://contoso.sharepoint.com/sites/b');
   });
 
@@ -85,7 +88,7 @@ describe('usage collectors', () => {
     const out = await exchange(g, 't');
     expect(kpiOf(out, 'Mailboxes at 90% of quota or more').value).toBe('1');
     expect(out.kpis.map(k => k.label)).toEqual([
-      'Mailboxes at 90% of quota or more', 'Inactive mailboxes, 90 days', 'Total storage used',
+      'Total user mailboxes', 'Mailboxes at 90% of quota or more', 'Inactive mailboxes, 90 days', 'Total storage used',
     ]);
   });
 });
@@ -129,17 +132,20 @@ describe('tenant collectors', () => {
 describe('teams', () => {
   it('uses the stable activity report to find ownerless, idle and guest teams', async () => {
     const team = (id: number, last: string, guests = 0) => ({
+      reportRefreshDate: ago(0),
       teamId: `00000000-0000-4000-8000-00000000000${id}`, teamName: `Team ${id}`, teamType: 'Private',
       lastActivityDate: last, guests, activeUsers: 3, activeSharedChannels: 0,
     });
     const g = fakeGraph({
-      "/reports/getTeamsTeamActivityDetail(period='D90')": [team(1, ago(1), 2), team(2, ago(120)), team(3, ago(5))],
+      "/reports/getTeamsTeamActivityDetail(period='D180')": [team(1, ago(1), 2), team(2, ago(120)), team(3, ago(5))],
       '/owners': (p: string) => ({ status: 200, body: { value: p.includes('002/owners') ? [] : [{ id: 'u' }] } }),
       '/appCatalogs/teamsApps': [{ appDefinitions: [{ publishingState: 'submitted' }] }, { appDefinitions: [{ publishingState: 'published' }] }],
     });
     const out = await teams(g, 't');
     expect(out.kpis.find((k) => k.label === 'Teams without an owner')).toMatchObject({ value: '1', hint: 'Checked 3 of 3 teams' });
-    expect(kpiOf(out, 'Inactive teams, 90 days').value).toBe('1');
+    expect(kpiOf(out, 'Total teams')).toMatchObject({ value: '3', hint: expect.stringContaining('Usage report only') });
+    expect(kpiOf(out, 'Active teams').value).toBe('2');
+    expect(kpiOf(out, 'Inactive teams').value).toBe('1');
     expect(kpiOf(out, 'Teams with guests').value).toBe('1');
     expect(kpiOf(out, 'Custom apps awaiting approval').value).toBe('1');
   });

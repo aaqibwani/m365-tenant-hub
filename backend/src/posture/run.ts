@@ -1,12 +1,13 @@
 import type { PostureFinding, ServiceKey } from '@hub/shared';
 import { enabled } from '../config';
 import type { Graph } from '../graph';
+import { userActivityPath } from '../collectors/inventory';
 import { checks } from './catalog';
 import { mailboxDirectory } from './mail';
 import type { PostureCheck } from './types';
 
 // Per service collection only. Share settings with the existing collector and
-// reuse the member inventory across mailbox checks without retaining it globally.
+// reuse the directory reads across checks without retaining them globally.
 export function collectionGraph(g: Graph): Graph {
   const reads = new Map<string, Promise<unknown>>();
   function once<T>(path: string, read: () => Promise<T>): Promise<T> {
@@ -16,7 +17,7 @@ export function collectionGraph(g: Graph): Graph {
   return {
     ...g,
     get: path => path === '/admin/sharepoint/settings' ? once(path, () => g.get(path)) : g.get(path),
-    list: path => path === mailboxDirectory
+    list: path => path === mailboxDirectory || path === userActivityPath
       ? once(path, () => g.list(path)) : g.list(path),
   };
 }

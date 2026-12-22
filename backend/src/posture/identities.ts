@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { userActivityPath } from '../collectors/inventory';
 import type { PostureCheck } from './types';
 
 const day = 86_400_000;
@@ -172,7 +173,7 @@ const staleAccounts: PostureCheck = {
   id: 'staleAccounts', service: 'entra', title: 'Inactive enabled accounts',
   refs: ['MP.NIS2.1003'], permissions: ['User.Read.All', 'AuditLog.Read.All'],
   async run(g, now) {
-    const users = await g.list<unknown>('/users?$select=accountEnabled,signInActivity&$top=500');
+    const users = await g.list<unknown>(userActivityPath);
     let enabled = 0, stale = 0, unknown = 0;
     for (const raw of users) {
       const user = account.parse(raw);

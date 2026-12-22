@@ -1,5 +1,8 @@
 export type Status = 'ok' | 'wn' | 'cr' | 'in';
 
+export const ACTIVITY_WINDOWS = [30, 90, 180] as const;
+export type ActivityDays = typeof ACTIVITY_WINDOWS[number];
+
 export type ServiceKey =
   | 'exchange' | 'sharepoint' | 'onedrive' | 'teams' | 'entra'
   | 'defender' | 'intune' | 'purview' | 'licensing' | 'health';
@@ -10,6 +13,9 @@ export interface Kpi {
   status: Status;
   statusText: string;
   hint: string;
+  overview?: true;
+  /** Counts for the service page selector. The default value is the 90-day count. */
+  activityCounts?: Record<ActivityDays, number>;
 }
 
 export interface DataTable {

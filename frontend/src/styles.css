@@ -1021,6 +1021,10 @@ input::placeholder { color: #757575; }
   gap: 14px;
 }
 
+.kpi-grid.service-overview {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
 .kpi-card {
   min-height: 140px;
   scroll-margin-top: 88px;
