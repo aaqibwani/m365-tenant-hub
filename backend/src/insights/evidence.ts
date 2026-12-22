@@ -1,5 +1,6 @@
 import type { InsightEvidence, InsightResult, ServiceSnapshot } from '@hub/shared';
 import { cfg, enabled } from '../config';
+import { snapshotLifetime } from '../posture/exchangeConfig';
 
 type Id = InsightEvidence['id'];
 const titles: Record<Id, string> = {
@@ -48,9 +49,17 @@ export function present(s: ServiceSnapshot, tid: string, now = Date.now()): Serv
   if (s.posture?.length) {
     // These reads run independently even if the base workload collector failed.
     const current = recent(s, now);
-    s = { ...s, posture: s.posture.filter(f => enabled(tid, f.id)).map(f => current ? f : {
-      ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
-      detail: 'The latest configuration check is out of date.', action: 'Refresh the service before acting.',
+    const source = cfg.EXCHANGE_CONFIG_SOURCES[tid.toLowerCase()];
+    const visible = s.posture.filter(f => f.source
+      ? s.service === 'exchange' && f.source === source : enabled(tid, f.id));
+    s = { ...s, posture: visible.map(f => {
+      const age = now - Date.parse(f.observedAt ?? '');
+      if (current && (f.source !== 'snapshot' || f.id === 'exchangeConfiguration' || (age >= 0 && age <= snapshotLifetime))) return f;
+      return {
+        ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
+        detail: 'The latest configuration check is out of date.', action: f.source === 'snapshot'
+          ? 'Verify the external snapshot schedule and refresh the service.' : 'Refresh the service before acting.',
+      };
     }) };
   }
   if (!s.findings?.length) return s;

@@ -30,7 +30,7 @@ frontend/  React, Vite and TypeScript SPA: MSAL sign-in, React Router, TanStack 
 
 1. A Global Administrator opens the consent link from `GET /api/me` (the UI shows it when a page fails to load). The link carries a signed `state`, so the callback can only activate a tenant we issued a link for. Consent marks the tenant `active` and starts a collection. A tenant also becomes `active` after its first successful collection.
 2. In that tenant's Enterprise applications, set **Assignment required** and assign the L3 group to `Hub.Reader`. Without this, any user in the tenant could sign in and read its security data.
-3. Exchange worker only: assign **Global Reader** or **Exchange Administrator** to the app's service principal in that tenant.
+3. Exchange worker only: grant `Exchange.ManageAsApp` and authorize the app's service principal for the required read cmdlets. See [Exchange configuration access](docs/exchange-configuration.md).
 4. Offboarding: `npm run tenants -w backend -- revoke <tenant-id>` stops collection and refuses the tenant's users. `list` and `activate` are also available.
 
 ## Run
@@ -120,12 +120,17 @@ For example, to add the SharePoint control check to a tenant with I06 already en
 
 Restart the backend and refresh SharePoint Online. `sharingControls` uses the existing `SharePointTenantSettings.Read.All` consent. The [Conditional Access policy list](https://learn.microsoft.com/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0) documents `Policy.Read.All` for application access; viewing applied policies on a sign-in is a different operation.
 
+### Exchange configuration (optional)
+
+Set `EXCHANGE_CONFIG_SOURCES` on the backend, independently of `GRAPH_INSIGHTS`. Example: `{"11111111-1111-4111-8111-111111111111":"worker"}`. The existing PowerShell session can supply 19 checks including external redirects, outbound forwarding, spam bypass rules and connection filter exceptions. Alternatively, `"snapshot"` enables a **preview** reader for existing Microsoft 365 tenant configuration management jobs. Both are off by default. See [permissions, supported settings, limitations and rollout](docs/exchange-configuration.md).
+
 ### Optional
 
 | Permission | Purpose |
 |------------|---------|
 | SharePoint `Sites.FullControl.All` | Legacy tenant storage quota (`SPO_ADMIN_API=true`), not needed for I06 or I26 |
 | `ReportSettings.Read.All` | Whether usage reports obfuscate UPNs |
+| `ConfigurationMonitoring.Read.All` | Snapshot preview only: app-only GET of existing configuration snapshot jobs and individual snapshot contents where supported. No write access. |
 
 Do **not** grant `ReportSettings.ReadWrite.All` to enable native findings. The Hub does not change report privacy.
 
@@ -133,7 +138,7 @@ Do **not** grant `ReportSettings.ReadWrite.All` to enable native findings. The H
 
 | Access | Purpose |
 |--------|---------|
-| `Exchange.ManageAsApp` + Global Reader or Exchange Administrator on the app | Exchange PowerShell worker (forwarding, rules, message trace) |
+| Exchange Online `Exchange.ManageAsApp` + Exchange read roles | Exchange PowerShell worker (forwarding, rules, message trace and optional configuration checks). No extra Graph permissions for worker checks. |
 | SCC PowerShell (planned) | Purview retention/labels—see `backend/workers/scc/README.md` |
 
 Runbook detail: [docs/service-insights-matrix.md](docs/service-insights-matrix.md) and [docs/maester-alignment.md](docs/maester-alignment.md).

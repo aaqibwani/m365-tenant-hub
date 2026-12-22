@@ -27,6 +27,6 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
     snap.error = status ? `Microsoft Graph returned ${status}` : 'Collection failed';
   }
   const posture = await collectPosture(graph, tid, service);
-  if (posture.length) snap.posture = posture;
+  if (posture.length) snap.posture = [...(snap.posture ?? []), ...posture];
   return snap;
 }

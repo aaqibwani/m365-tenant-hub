@@ -1,7 +1,9 @@
-import type { DataTable, InsightResult, Kpi, Status } from '@hub/shared';
+import type { DataTable, InsightResult, Kpi, PostureFinding, Status } from '@hub/shared';
 import type { Graph } from '../graph';
 
-export type Collector = (g: Graph, tid: string) => Promise<{ kpis: Kpi[]; tables: DataTable[]; findings?: InsightResult[] }>;
+export type Collector = (g: Graph, tid: string) => Promise<{
+  kpis: Kpi[]; tables: DataTable[]; findings?: InsightResult[]; posture?: PostureFinding[];
+}>;
 
 export const kpi = (label: string, value: string | number, status: Status, statusText: string, hint: string): Kpi => ({
   label,

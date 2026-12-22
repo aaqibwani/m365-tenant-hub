@@ -1,7 +1,10 @@
 import type { Status } from '@hub/shared';
+import { cfg } from '../config';
 import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
+import { exchangeFindings, sourceUnavailable } from '../posture/exchangeConfig';
+import { exchangeSnapshot } from '../posture/exchangeSnapshot';
 import { spoAdmin } from '../spo';
 import { domainAuth } from './exchangeAuth';
 import { exchangeRisk } from './exchangeRisk';
@@ -120,14 +123,20 @@ export const sharepoint: Collector = async (g, tid) => {
 
 export const exchange: Collector = async (g, tid) => {
   const out = await mailboxes(g, tid);
-  const [risk, auth] = await Promise.all([
-    exchangeRisk(tid).catch((e) => {
-      console.error('Exchange worker failed:', e);
+  const source = cfg.EXCHANGE_CONFIG_SOURCES[tid.toLowerCase()];
+  const [risk, auth, snapshot] = await Promise.all([
+    exchangeRisk(tid).catch(() => {
+      console.error('Exchange worker failed. Verify PowerShell, certificate and Exchange access.');
       return 'failed' as const;
     }),
     safe(() => domainAuth(g)),
+    source === 'snapshot' ? exchangeSnapshot(g, tid) : undefined,
   ]);
   const worker = risk && risk !== 'failed' ? risk : null;
+  const posture = source !== 'worker' ? snapshot : worker?.configuration
+    ? exchangeFindings(worker.configuration, 'worker', new Date().toISOString())
+    : [sourceUnavailable('worker', 'Exchange configuration was not returned by the PowerShell worker.',
+      'Check the worker installation, PFX settings, Exchange app consent and read roles.')];
   const kpis = [...out.kpis];
   const tables = [...out.tables];
 
@@ -154,12 +163,14 @@ export const exchange: Collector = async (g, tid) => {
 
   if (!worker) {
     kpis.push(na('Forwarding and mail flow rules', risk === 'failed' ? 'The Exchange worker failed; see the server log' : 'Enable the Exchange PowerShell worker (see README)'));
-    return { kpis, tables, findings: out.findings };
+    return { kpis, tables, findings: out.findings, posture };
   }
 
   kpis.push(
-    kpi('External auto-forwarding', worker.forwarding.length, level(worker.forwarding.length, 'cr'), 'High risk', 'Forwards to an address outside your domains'),
-    kpi('Risky mail flow rules', worker.rules.length, level(worker.rules.length), 'Review', 'Skips filtering or redirects mail'),
+    worker.forwardingUnavailable ? na('External auto-forwarding', 'Verify accepted domains and mailbox access.')
+      : kpi('External auto-forwarding', worker.forwarding.length, level(worker.forwarding.length, 'cr'), 'High risk', 'Forwards to an address outside your domains'),
+    worker.rulesUnavailable ? na('Risky mail flow rules', 'Verify transport rule access.')
+      : kpi('Risky mail flow rules', worker.rules.length, level(worker.rules.length), 'Review', 'Skips filtering or redirects mail'),
   );
   if (worker.sharedSignIn) {
     kpis.push(kpi('Shared mailboxes with sign-in', worker.sharedSignIn.length, level(worker.sharedSignIn.length), 'Review', 'Direct sign-in should be blocked'));
@@ -173,15 +184,17 @@ export const exchange: Collector = async (g, tid) => {
       kpi('Pending messages, 24h', worker.pending24h, level(worker.pending24h), 'Review', 'Deferred or still retrying, capped at 5,000'),
     );
   }
-  tables.push(
-    { title: 'External forwarding', columns: ['Mailbox', 'Forwards to'], rows: worker.forwarding.map((m) => [m.upn, m.target]) },
-    { title: 'Risky mail flow rules', columns: ['Rule', 'Why flagged', 'Modified'], rows: worker.rules.map((r) => [r.name, r.why, r.changed]) },
-  );
+  if (!worker.forwardingUnavailable) {
+    tables.push({ title: 'External forwarding', columns: ['Mailbox', 'Forwards to'], rows: worker.forwarding.map((m) => [m.upn, m.target]) });
+  }
+  if (!worker.rulesUnavailable) {
+    tables.push({ title: 'Risky mail flow rules', columns: ['Rule', 'Why flagged', 'Modified'], rows: worker.rules.map((r) => [r.name, r.why, r.changed]) });
+  }
   if (worker.sharedSignIn?.length) {
     tables.push({ title: 'Shared mailboxes with sign-in', columns: ['Mailbox'], rows: worker.sharedSignIn.slice(0, 8).map((m) => [m]) });
   }
   if (worker.connectors?.length) {
     tables.push({ title: 'Inbound connectors to review', columns: ['Connector', 'Type'], rows: worker.connectors.map((c) => [c.name, c.type]) });
   }
-  return { kpis, tables, findings: out.findings };
+  return { kpis, tables, findings: out.findings, posture };
 };

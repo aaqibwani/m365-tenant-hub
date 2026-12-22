@@ -155,6 +155,7 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
     if (!url.startsWith(root)) throw new Error('Invalid Graph endpoint');
     const res = await fetch(url, {
       method: body ? 'POST' : 'GET',
+      redirect: url.startsWith(`${root}v1.0/admin/configurationManagement/`) ? 'error' : 'follow',
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),

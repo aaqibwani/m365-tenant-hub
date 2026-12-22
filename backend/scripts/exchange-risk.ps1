@@ -1,25 +1,33 @@
 param(
   [Parameter(Mandatory)][string]$Tenant,
-  [Parameter(Mandatory)][string]$AppId
+  [Parameter(Mandatory)][string]$AppId,
+  [switch]$Configuration
 )
 # App-only Exchange Online session. The service principal needs Exchange.ManageAsApp and the
 # Global Reader or Exchange Administrator role in the tenant being read.
 $ErrorActionPreference = 'Stop'
+$WarningPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+$InformationPreference = 'SilentlyContinue'
 Import-Module ExchangeOnlineManagement
 
 # Optional sections must not take the core results down with them; the names that failed are reported.
 $skipped = @()
 function Try-Run([string]$Name, [scriptblock]$Block, $Default) {
-  try { & $Block } catch { Write-Warning "$Name failed: $($_.Exception.Message)"; $script:skipped += $Name; $Default }
+  # Buffer before emitting, so a failed cmdlet never returns a partial inventory.
+  try { $result = & $Block; $result } catch { $script:skipped += $Name; $Default }
 }
 
 $pfxPassword = ConvertTo-SecureString $env:EXO_PFX_PASSWORD -AsPlainText -Force
-Connect-ExchangeOnline -AppId $AppId -Organization $Tenant -CertificateFilePath $env:EXO_PFX_PATH -CertificatePassword $pfxPassword -ShowBanner:$false
+Connect-ExchangeOnline -AppId $AppId -Organization $Tenant -CertificateFilePath $env:EXO_PFX_PATH -CertificatePassword $pfxPassword -ShowBanner:$false | Out-Null
 try {
-  $domains = @((Get-AcceptedDomain).DomainName | ForEach-Object { "$_" })
-  $forwarding = @(Get-Mailbox -ResultSize Unlimited -Filter "ForwardingSmtpAddress -ne `$null" |
-    Select-Object UserPrincipalName, @{ n = 'ForwardingSmtpAddress'; e = { "$($_.ForwardingSmtpAddress)" } })
-  $rules = @(Get-TransportRule |
+  $domains = @(Try-Run 'domains' { Get-AcceptedDomain -ResultSize Unlimited | ForEach-Object { "$($_.DomainName)" } } @())
+  $forwarding = @(Try-Run 'forwarding' {
+    Get-Mailbox -ResultSize Unlimited -Filter "ForwardingSmtpAddress -ne `$null" |
+      Select-Object UserPrincipalName, @{ n = 'ForwardingSmtpAddress'; e = { "$($_.ForwardingSmtpAddress)" } }
+  } @())
+  $transport = @(Try-Run 'rules' { Get-TransportRule -ResultSize Unlimited } @())
+  $rules = @($transport |
     Where-Object { $_.SetSCL -eq -1 -or $_.RedirectMessageTo -or $_.BlindCopyTo -or $_.CopyTo } |
     Select-Object Name, SetSCL, WhenChanged)
 
@@ -44,11 +52,19 @@ try {
     }
   } $null
 
+  $policies = $null
+  if ($Configuration) {
+    $policies = Try-Run 'configuration' {
+      . "$PSScriptRoot/exchange-configuration.ps1"
+      Get-HubConfiguration -Transport $transport -Domains $domains
+    } $null
+  }
   [pscustomobject]@{
     acceptedDomains = $domains; forwarding = $forwarding; rules = $rules
     shared = $shared; dkim = $dkim; connectors = $connectors; trace = $trace; skipped = $skipped
-  } | ConvertTo-Json -Depth 4 -Compress
+    configuration = $policies
+  } | ConvertTo-Json -Depth 7 -Compress
 }
 finally {
-  Disconnect-ExchangeOnline -Confirm:$false
+  Disconnect-ExchangeOnline -Confirm:$false | Out-Null
 }

@@ -45,6 +45,9 @@ export interface InsightResult {
 export interface PostureFinding {
   id: string;
   title: string;
+  /** Absent for the original, directly collected Graph checks. */
+  source?: 'worker' | 'snapshot';
+  observedAt?: string;
   refs: string[];
   permissions: string[];
   status: Status;
