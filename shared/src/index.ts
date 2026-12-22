@@ -41,6 +41,20 @@ export interface InsightResult {
   tables: DataTable[];
 }
 
+/** Read-only observations, not Maester execution results or a compliance score. */
+export interface PostureFinding {
+  id: string;
+  title: string;
+  refs: string[];
+  permissions: string[];
+  status: Status;
+  state: 'ready' | 'unavailable' | 'incomplete' | 'delayed';
+  detail: string;
+  coverage: string;
+  action: string;
+  table?: DataTable;
+}
+
 export interface DeliveryInput {
   messageId: string;
   recipient: string;
@@ -83,6 +97,7 @@ export interface ServiceSnapshot {
   notImplemented?: boolean;
   pending?: boolean;
   findings?: InsightResult[];
+  posture?: PostureFinding[];
   deliveryLookup?: boolean;
 }
 

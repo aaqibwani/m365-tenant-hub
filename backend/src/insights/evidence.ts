@@ -34,13 +34,25 @@ export async function measure(tid: string, id: Id, run: () => Promise<InsightRes
   }
 }
 
-export function freshSnapshot(s: ServiceSnapshot, now: number): boolean {
+function recent(s: ServiceSnapshot, now: number) {
   const age = now - Date.parse(s.collectedAt);
-  return !s.error && !s.notImplemented && age >= 0 && age <= 2 * cfg.COLLECT_MINUTES * 60_000;
+  return age >= 0 && age <= 2 * cfg.COLLECT_MINUTES * 60_000;
+}
+
+export function freshSnapshot(s: ServiceSnapshot, now: number): boolean {
+  return !s.error && !s.notImplemented && recent(s, now);
 }
 
 // Re-evaluate age and tenant opt-in at read time, including when the scheduler is offline.
 export function present(s: ServiceSnapshot, tid: string, now = Date.now()): ServiceSnapshot {
+  if (s.posture?.length) {
+    // These reads run independently even if the base workload collector failed.
+    const current = recent(s, now);
+    s = { ...s, posture: s.posture.filter(f => enabled(tid, f.id)).map(f => current ? f : {
+      ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
+      detail: 'The latest configuration check is out of date.', action: 'Refresh the service before acting.',
+    }) };
+  }
   if (!s.findings?.length) return s;
   const findings = s.findings.filter(({ evidence }) => enabled(tid, evidence.id)).map((result): InsightResult => {
     const { evidence } = result;

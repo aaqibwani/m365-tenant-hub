@@ -1,5 +1,6 @@
 import type { ServiceKey, ServiceSnapshot } from '@hub/shared';
 import { graphFor } from '../graph';
+import { collectPosture, collectionGraph } from '../posture/run';
 import type { Collector } from './kit';
 import { purview } from './purview';
 import { teams } from './teams';
@@ -16,19 +17,16 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
   const snap: ServiceSnapshot = { service, collectedAt: new Date().toISOString(), kpis: [], tables: [] };
   const run = collectors[service];
   if (!run) return { ...snap, notImplemented: true };
+  const diagnostic = ['entra', 'intune', 'purview'].includes(service);
+  const graph = collectionGraph(graphFor(tid, diagnostic ? (t) => console.info(`[graph-collector] ${service}`, t) : undefined));
   try {
-    const diagnostic = ['entra', 'intune', 'purview'].includes(service);
-    Object.assign(
-      snap,
-      await run(
-        graphFor(tid, diagnostic ? (t) => console.info(`[graph-collector] ${service}`, t) : undefined),
-        tid,
-      ),
-    );
+    Object.assign(snap, await run(graph, tid));
   } catch (e) {
     console.error(`collector ${service} failed for ${tid}:`, e);
     const status = /Graph (\d{3})/.exec((e as Error).message)?.[1];
     snap.error = status ? `Microsoft Graph returned ${status}` : 'Collection failed';
   }
+  const posture = await collectPosture(graph, tid, service);
+  if (posture.length) snap.posture = posture;
   return snap;
 }

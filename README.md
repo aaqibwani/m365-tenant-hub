@@ -108,15 +108,17 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `Domain.Read.All` | Verified domains for DNS mail auth |
 | `SharePointTenantSettings.Read.All` | Tenant external sharing level |
 
-### Operational expansion (recommended)
+### Configuration & risk insights (native Graph)
 
-| Permission | Purpose |
-|------------|---------|
-| `Policy.Read.ConditionalAccess` | CA posture KPIs and policy names on sign-in failures |
-| `IdentityRiskEvent.Read.All` | Risk detection backlog (future KPIs; P2) |
-| `DeviceManagementConfiguration.Read.All` | Compliance policy depth (future) |
-| `Directory.Read.All` | Guest/disabled user joins (future) |
-| `User.Read.All` | Per-user license mismatch sampling (future; heavy) |
+These checks are **off by default** and independent of the six operational features. See the [feature and application permission matrix](docs/native-graph.md) before enabling individual checks. Each adds a service finding with evidence coverage, a next step, the application permissions and related Maester references. The overview summarizes results without changing the imported Maester score. The Hub does not run Maester or grant itself permissions.
+
+For example, to add the SharePoint control check to a tenant with I06 already enabled, set `GRAPH_INSIGHTS` on the **backend** in Render, replacing the example tenant and preserving existing IDs:
+
+```json
+{"11111111-1111-4111-8111-111111111111":["I06","sharingControls"]}
+```
+
+Restart the backend and refresh SharePoint Online. `sharingControls` uses the existing `SharePointTenantSettings.Read.All` consent. The [Conditional Access policy list](https://learn.microsoft.com/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0) documents `Policy.Read.All` for application access; viewing applied policies on a sign-in is a different operation.
 
 ### Optional
 
@@ -125,11 +127,7 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | SharePoint `Sites.FullControl.All` | Legacy tenant storage quota (`SPO_ADMIN_API=true`), not needed for I06 or I26 |
 | `ReportSettings.Read.All` | Whether usage reports obfuscate UPNs |
 
-### Maester-aligned bundle (Graph-only posture checks)
-
-If you want parity with [Maester](https://maester.dev/docs/tests) Graph tests without running PowerShell, additionally grant: `Policy.Read.All`, `RoleManagement.Read.Directory`, `PrivilegedAccess.Read.AzureAD`, `DirectoryRecommendations.Read.All`, `OnPremDirectorySynchronization.Read.All`, `UserAuthenticationMethod.Read.All`, `DeviceManagementRBAC.Read.All`, and optionally `ThreatHunting.Read.All`, `SecurityIdentitiesHealth.Read.All`.
-
-Do **not** grant `ReportSettings.ReadWrite.All` unless you accept temporary report de-obfuscation (Maester uses this for one test; the hub does not).
+Do **not** grant `ReportSettings.ReadWrite.All` to enable native findings. The Hub does not change report privacy.
 
 ### Non-Graph
 

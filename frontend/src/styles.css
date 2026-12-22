@@ -1077,10 +1077,34 @@ input::placeholder { color: #757575; }
   color: var(--muted);
 }
 
-.graph-evidence, .delivery-lookup {
+.graph-evidence, .delivery-lookup, .posture {
   padding: 20px;
   margin-bottom: 16px;
 }
+
+.posture { min-width: 0; overflow-wrap: anywhere; scroll-margin-top: 80px; }
+.posture p { margin: 6px 0 10px; }
+.posture details, .posture > .posture-line { border-top: 1px solid var(--border); }
+.posture summary { cursor: pointer; padding: 12px 0; }
+.posture summary::marker { color: var(--muted); }
+.posture-line, .posture-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.posture summary .posture-line { display: inline-flex; vertical-align: middle; max-width: 95%; }
+.posture > .posture-line { padding: 12px 0; color: var(--text); text-decoration: none; }
+.posture > .posture-line:hover strong { text-decoration: underline; }
+.posture > .posture-line .status-chip { margin-left: auto; }
+.posture-detail { display: block; margin-top: 5px; font-size: 13px; }
+.posture-tools { justify-content: space-between; margin: 16px 0; }
+.posture-tools input {
+  width: 270px;
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+.posture .table-card { margin: 12px 0; box-shadow: none; }
+.posture .caption a { color: inherit; text-decoration: underline; }
 
 .graph-evidence article { padding-top: 12px; }
 .graph-evidence article + article { margin-top: 14px; border-top: 1px solid var(--border); }

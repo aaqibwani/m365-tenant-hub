@@ -90,7 +90,7 @@ export const entraCaPosture: Collector = async (g) => {
   );
   if (policies === null) {
     return {
-      kpis: [na('Conditional Access posture', 'Needs Policy.Read.ConditionalAccess')],
+      kpis: [na('Conditional Access posture', 'Check Policy.Read.All application consent and Entra licensing')],
       tables: [],
     };
   }

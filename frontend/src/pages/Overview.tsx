@@ -9,9 +9,10 @@ import { ArrowRight, AlertCircle, AlertTriangle, CheckCircle2, LoaderCircle, Shi
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
 import { GraphEvidence } from '../components/GraphEvidence';
+import { PostureSummary, serviceStatus } from '../components/Posture';
 import { ServiceLogo, serviceMeta } from '../components/ServiceLogo';
 import {
-  Header, KPI_TONE, Pill, StatCard, STATUS_LABEL, StatePanel, kpiAnchorId, worst,
+  Header, KPI_TONE, Pill, StatCard, STATUS_LABEL, StatePanel, kpiAnchorId,
 } from '../components';
 
 type GridFilter = 'all' | 'attention' | 'critical' | 'warning' | 'healthy' | 'collecting';
@@ -24,7 +25,7 @@ function snapshotState(snapshot: ServiceSnapshot) {
   const failed = !!snapshot.error;
   const planned = !!snapshot.notImplemented;
   const unavailable = waiting || failed || planned;
-  const status = unavailable ? 'in' : worst(snapshot.kpis);
+  const status = unavailable ? 'in' : serviceStatus(snapshot);
   const statusLabel = waiting
     ? 'Collecting'
     : failed
@@ -83,16 +84,17 @@ function matchesFilter(snapshot: ServiceSnapshot, filter: GridFilter) {
 }
 
 function issueSummary(snapshot: ServiceSnapshot) {
-  const critical = snapshot.kpis.filter((kpi) => kpi.status === 'cr').length;
-  const warning = snapshot.kpis.filter((kpi) => kpi.status === 'wn').length;
+  const indicators = [...snapshot.kpis, ...(snapshot.posture ?? [])];
+  const critical = indicators.filter((kpi) => kpi.status === 'cr').length;
+  const warning = indicators.filter((kpi) => kpi.status === 'wn').length;
   if (critical > 0 && warning > 0) {
     return `${critical} critical, ${warning} to review`;
   }
   if (critical > 0) {
-    return `${critical} critical KPI${critical === 1 ? '' : 's'}`;
+    return `${critical} critical finding${critical === 1 ? '' : 's'}`;
   }
   if (warning > 0) {
-    return `${warning} KPI${warning === 1 ? '' : 's'} to review`;
+    return `${warning} finding${warning === 1 ? '' : 's'} to review`;
   }
   return null;
 }
@@ -114,7 +116,7 @@ export default function Overview() {
     queryFn: () => dashboardClient.getOverview(),
     refetchInterval: (query) =>
       query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 :
-        query.state.data?.services?.some((snapshot) => snapshot.findings?.length) ? 60_000 : false,
+        query.state.data?.services?.some((snapshot) => snapshot.findings?.length || snapshot.posture?.length) ? 60_000 : false,
   });
 
   const refresh = useMutation({
@@ -128,9 +130,9 @@ export default function Overview() {
 
   const attention = snaps
     .flatMap((snapshot) =>
-      snapshot.kpis
+      [...snapshot.kpis, ...(snapshot.posture ?? []).map(f => ({ label: f.title, status: f.status, hint: f.action }))]
         .filter((kpi) => kpi.status === 'cr' || kpi.status === 'wn')
-        .map((kpi) => ({ snapshot, kpi })),
+        .map((kpi) => ({ snapshot, kpi, path: `/${snapshot.service}${'value' in kpi ? '' : '#configuration'}` })),
     )
     .sort(
       (a, b) =>
@@ -198,6 +200,7 @@ export default function Overview() {
         </section>
       )}
 
+      {!q.error && <PostureSummary snapshots={snaps} />}
       {!q.error && <GraphEvidence snapshots={snaps} overview />}
 
       {maester && (
@@ -386,20 +389,20 @@ export default function Overview() {
                   <div>
                     <strong>No actions require attention</strong>
                     <p className="caption">
-                      No critical or warning KPIs were reported by the available collectors.
+                      No critical or warning findings were reported by the available collectors.
                     </p>
                   </div>
                 </div>
               ) : (
                 <div className="attention-list">
-                  {attention.map(({ snapshot, kpi }) => (
+                  {attention.map(({ snapshot, kpi, path }) => (
                     <article
                       className="attention-item"
                       key={`${snapshot.service}-${kpi.label}`}
                     >
                       <Link
                         className="attention-service-logo"
-                        to={`/${snapshot.service}`}
+                        to={path}
                         aria-label={label(snapshot.service)}
                       >
                         <ServiceLogo service={snapshot.service} size={36} />
@@ -413,7 +416,7 @@ export default function Overview() {
                       </div>
                       <Link
                         className="text-link"
-                        to={`/${snapshot.service}`}
+                        to={path}
                         aria-label={`View ${label(snapshot.service)}`}
                       >
                         View <ArrowRight size={15} />

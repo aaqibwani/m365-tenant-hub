@@ -212,7 +212,14 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       for (let i = 0; i < paths.length; i += 20) {
         const requests = paths.slice(i, i + 20).map((url, n) => ({ id: String(n), method: 'GET', url }));
         const { responses } = await call('/$batch', {}, 0, { requests });
-        for (const r of responses) out[i + Number(r.id)] = { status: r.status, body: r.body };
+        if (!Array.isArray(responses) || responses.length !== requests.length) throw new Error('Incomplete Graph batch');
+        for (const r of responses) {
+          const n = Number(r?.id);
+          if (!Number.isInteger(n) || requests[n]?.id !== r?.id || out[i + n] || !Number.isInteger(r?.status)) {
+            throw new Error('Incomplete Graph batch');
+          }
+          out[i + n] = { status: r.status, body: r.body };
+        }
       }
       return out;
     },

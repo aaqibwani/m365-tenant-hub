@@ -5,8 +5,9 @@ import { Link, useParams } from 'react-router-dom';
 import { dashboardClient, getConsentInfo } from '../data/client';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { GraphEvidence } from '../components/GraphEvidence';
+import { Posture, serviceStatus } from '../components/Posture';
 import {
-  Header, KpiCard, Table, StatePanel, Pill, worst,
+  Header, KpiCard, Table, StatePanel, Pill,
 } from '../components';
 
 export default function ServicePage() {
@@ -19,7 +20,7 @@ export default function ServicePage() {
     queryFn: () => dashboardClient.getService(svc!.key),
     enabled: !!svc,
     refetchInterval: (query) =>
-      query.state.data?.pending ? 4000 : query.state.data?.findings?.length ? 60_000 : false,
+      query.state.data?.pending ? 4000 : query.state.data?.findings?.length || query.state.data?.posture?.length ? 60_000 : false,
   });
 
   const me = useQuery({
@@ -51,7 +52,7 @@ export default function ServicePage() {
   const status = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
       ? 'in'
-      : worst(snapshot.kpis)
+      : serviceStatus(snapshot)
     : 'in';
 
   return (
@@ -135,6 +136,7 @@ export default function ServicePage() {
       {waiting && <StatePanel state="loading" />}
 
       {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
+      {!q.error && !!snapshot?.posture?.length && <Posture key={svc.key} findings={snapshot.posture} />}
       {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
 
       {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (

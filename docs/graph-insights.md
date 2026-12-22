@@ -1,6 +1,6 @@
 # Graph-only insights: validation and rollout
 
-The five scheduled insights appear on Overview and their service pages. Delivery lookup is on Exchange Online for authorized operators only. A missing, incomplete, delayed or warming source is not a measured zero. Look at the source time, coverage, confidence and next step before acting.
+The five scheduled operational insights appear on Overview and their service pages. Delivery lookup is on Exchange Online for authorized operators only. For the separate Configuration & Risk section using the same `GRAPH_INSIGHTS` map see [native checks and application permissions](native-graph.md). A missing, incomplete, delayed or warming source is not a measured zero. Look at the source time, coverage, confidence and next step before acting.
 
 ## Enable one feature at a time
 

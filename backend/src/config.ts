@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { checks } from './posture/catalog';
 
-const feature = z.enum(['I14', 'I06', 'I02', 'I07', 'I26', 'I15', 'intuneAudit', 'defenderDelivery']);
+const feature = z.enum(['I14', 'I06', 'I02', 'I07', 'I26', 'I15', 'intuneAudit', 'defenderDelivery', ...checks.map(c => c.id)]);
 const validatedFeatures = z.string().default('{}').transform((value, ctx) => {
   try {
     return z.record(z.string().uuid().toLowerCase(), z.array(feature)).parse(JSON.parse(value || '{}'));

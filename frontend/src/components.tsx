@@ -12,7 +12,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   in: 'Informational',
 };
 
-export const worst = (kpis: Kpi[]): Status =>
+export const worst = (kpis: Pick<Kpi, 'status'>[]): Status =>
   (['cr', 'wn', 'ok', 'in'] as Status[]).find(
     (status) => kpis.some((kpi) => kpi.status === status),
   ) ?? 'in';

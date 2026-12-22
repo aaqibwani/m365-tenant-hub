@@ -2,7 +2,7 @@
 
 [Maester](https://maester.dev/docs/tests) validates M365 **configuration posture** (pass/fail per test ID). [Maester Cloud](https://maester.cloud/docs) stores uploaded runs for portfolio drift; it does not connect to your tenant.
 
-Tenant Hub focuses on **operational** signals (usage, traces, sign-ins, stale alerts) and optional **Maester ingest** for baseline context.
+Tenant Hub has three distinct sources: operational signals, [native Graph configuration and risk insights](native-graph.md), and optional **Maester ingest**. Only the last source supplies Maester pass and fail counts.
 
 ## How Maester finds issues
 
@@ -40,10 +40,8 @@ The hub stores the latest run per tenant and surfaces on Overview:
 
 Product names in results are mapped to hub services where possible (Entra → `entra`, Defender → `defender`, etc.).
 
-## Graph-only subset in collectors
+## Mail configuration boundaries
 
-Without full Maester, the hub implements a small Graph-only subset aligned with MT checks:
-- Conditional Access presence flags (admin MFA, block legacy auth) when `Policy.Read.ConditionalAccess` is granted.
-- DMARC enforcement counts (overlaps MT.1182 partially).
+`sharedSignIn` joins Graph mailbox purpose and account status. `inboxForwarding` observes enabled inbox rules; `mailOverrides` summarizes Defender message evidence. Neither establishes a CIS.M365.6.2.1 pass or reports what a transport rule is configured to do.
 
-Full ORCA/CISA mail security policies require the Exchange / SCC workers described in `backend/workers/scc/README.md`.
+The separate Exchange worker can flag SCL −1 (MT.1043), but doesn't retain `SenderDomainIs` (CIS.M365.6.2.2). Neither the native checks nor that worker verify hosted connection filter IP allow lists (CISA.MS.SECURITYSUITE.8.1). DNS-based domain authentication observations are also separate from Graph.

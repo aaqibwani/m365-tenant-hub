@@ -11,7 +11,8 @@ export const entra: Collector = async (g, tid) => {
     safe(() => g.list<any>('/reports/authenticationMethods/userRegistrationDetails?$filter=isMfaRegistered eq false')),
     safe(() => g.list<any>('/applications?$select=displayName,passwordCredentials,keyCredentials&$top=999')),
     enabled(tid, 'I02') ? { kpis: [], tables: [] } : entraSignInAggregates(g, tid),
-    entraCaPosture(g, tid),
+    // The scoped check replaces the old name-based heuristic, even on access denial.
+    enabled(tid, 'caCoverage') ? { kpis: [], tables: [] } : entraCaPosture(g, tid),
     measure(tid, 'I02', () => signInClusters(g, tid)),
   ]);
   const creds = (apps ?? []).flatMap((a) => [
