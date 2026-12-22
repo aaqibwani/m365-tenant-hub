@@ -1,119 +1,227 @@
-
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES, type ServiceKey } from '@hub/shared';
 import {
-  Activity, Cloud, CreditCard, FileCheck, Globe, KeyRound, Laptop, LayoutDashboard, Mail, ShieldCheck, Users,
-  type LucideIcon,
+  Activity, Cloud, CreditCard, FileCheck, Globe, KeyRound, Laptop,
+  LayoutDashboard, Mail, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { Fragment, useState, type ReactNode } from 'react';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
+import { dashboardClient } from './data/client';
 import { apiScopes } from './msal';
 import Overview from './pages/Overview';
+import Onboarding from './pages/Onboarding';
 import ServicePage from './pages/ServicePage';
 
 const ICONS: Record<ServiceKey, LucideIcon> = {
-  exchange: Mail, sharepoint: Globe, onedrive: Cloud, teams: Users, entra: KeyRound,
-  defender: ShieldCheck, intune: Laptop, purview: FileCheck, licensing: CreditCard, health: Activity,
+  exchange: Mail,
+  sharepoint: Globe,
+  onedrive: Cloud,
+  teams: Users,
+  entra: KeyRound,
+  defender: ShieldCheck,
+  intune: Laptop,
+  purview: FileCheck,
+  licensing: CreditCard,
+  health: Activity,
 };
+
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
 
-interface Onboarding {
+interface OnboardingData {
   tenantStatus: 'pending' | 'active' | 'revoked';
   hasRole: boolean;
   consentUrl: string;
 }
 
 function TenantGate({ children }: { children: ReactNode }) {
-  const [setup, setSetup] = useState<Onboarding | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    api<Onboarding>('/onboarding').then(setSetup).catch((e: Error) => setError(e.message));
-  }, []);
+  const { instance, accounts } = useMsal();
+  const location = useLocation();
 
-  if (error) return <main className="main"><section className="card err"><h1>Setup check failed</h1><p>{error}</p><button className="btn" onClick={() => window.location.reload()}>Try again</button></section></main>;
-  if (!setup) return <main className="main"><section className="card"><h1>Checking organization setup…</h1><p className="sub">Verifying tenant connection and dashboard access.</p></section></main>;
+  const setupQuery = useQuery({
+    queryKey: ['onboarding'],
+    queryFn: () => api<OnboardingData>('/onboarding'),
+    retry: 1,
+    refetchOnWindowFocus: true,
+  });
 
-  if (setup.tenantStatus !== 'active') {
+  const account = instance.getActiveAccount() ?? accounts[0];
+  const consentFailed = new URLSearchParams(location.search).get('consent') === 'failed';
+
+  const signOut = () => instance.logoutPopup({ account });
+
+  if (setupQuery.isLoading) {
     return (
       <main className="main">
         <section className="card">
-          <h1>Connect your organization</h1>
-          <p className="sub">A Microsoft 365 tenant administrator must approve the application permissions before M365 Tenant Hub can collect organization data.</p>
-          <a className="btn p" href={setup.consentUrl}>Continue to Microsoft admin consent</a>
-          <p className="sub">After approval, Microsoft will return you to this app. If you are not an administrator, ask your tenant administrator to open this link.</p>
+          <h1>Checking organization setup…</h1>
+          <p className="sub">Verifying tenant connection and dashboard access.</p>
         </section>
       </main>
     );
   }
 
-  if (!setup.hasRole) {
+  if (setupQuery.error || !setupQuery.data) {
     return (
       <main className="main">
-        <section className="card">
-          <h1>Organization connected</h1>
-          <p className="sub">Administrator consent has been granted. To view tenant data, an administrator must assign you the <b>Hub.Reader</b> app role in the M365 Tenant Hub Enterprise application.</p>
+        <section className="card err" role="alert">
+          <h1>Setup check failed</h1>
+          <p>{(setupQuery.error as Error)?.message ?? 'Could not retrieve organization setup.'}</p>
+          <button
+            className="btn p"
+            type="button"
+            onClick={() => setupQuery.refetch()}
+            disabled={setupQuery.isFetching}
+          >
+            {setupQuery.isFetching ? 'Checking…' : 'Try again'}
+          </button>
+          <button className="btn" type="button" onClick={signOut}>Sign out</button>
         </section>
       </main>
     );
   }
+
+  const setup = setupQuery.data;
+
+  if (setup.tenantStatus !== 'active' || !setup.hasRole) {
+    return (
+      <Onboarding
+        setup={setup}
+        accountName={account?.name ?? undefined}
+        accountUsername={account?.username}
+        onRefresh={() => { void setupQuery.refetch(); }}
+        onSignOut={signOut}
+        busy={setupQuery.isFetching}
+        error={consentFailed ? 'Microsoft did not complete the admin consent process. Ask an administrator to review the request and try again.' : undefined}
+      />
+    );
+  }
+
   return <>{children}</>;
 }
 
-export default function App() {
-  const { instance, accounts } = useMsal();
-  const signIn = async () => instance.setActiveAccount((await instance.loginPopup({ scopes: apiScopes })).account);
+function SignIn() {
+  const { instance } = useMsal();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
+  const signIn = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await instance.loginPopup({ scopes: apiScopes });
+      instance.setActiveAccount(result.account);
+    } catch (e) {
+      setError((e as Error).message || 'Sign-in failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="main">
+      <section className="card">
+        <h1>M365 Tenant Hub</h1>
+        <p className="sub">
+          Sign in with a work account to see the health of your Microsoft 365 tenant.
+        </p>
+        {error && <p className="err" role="alert">{error}</p>}
+        <button
+          type="button"
+          className="btn p"
+          onClick={signIn}
+          disabled={busy}
+        >
+          {busy ? 'Signing in…' : 'Sign in with Microsoft'}
+        </button>
+      </section>
+    </main>
+  );
+}
+
+function Shell() {
+  const { instance, accounts } = useMsal();
+  const account = instance.getActiveAccount() ?? accounts[0];
+
+  return (
+    <div className="app">
+      <aside className="side">
+        <div className="brand">
+          <LayoutDashboard />
+          <div>
+            M365 Tenant Hub
+            <small>Multi-tenant admin insights</small>
+          </div>
+        </div>
+
+        <nav className="nav" aria-label="Services">
+          <NavLink to="/" end className={active}>
+            <LayoutDashboard />
+            <span>Overview</span>
+          </NavLink>
+
+          {groups.map((group) => (
+            <Fragment key={group}>
+              <div className="lbl">{group}</div>
+              {SERVICES.filter((service) => service.group === group).map((service) => {
+                const Icon = ICONS[service.key];
+                return (
+                  <NavLink
+                    key={service.key}
+                    to={`/${service.key}`}
+                    className={active}
+                  >
+                    <Icon />
+                    <span>{service.label}</span>
+                  </NavLink>
+                );
+              })}
+            </Fragment>
+          ))}
+        </nav>
+      </aside>
+
+      <div className="content">
+        <header className="tb">
+          <span className="crumb">
+            Signed in as <b>{account?.name ?? account?.username ?? 'User'}</b>
+          </span>
+          <span className="sp" />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => instance.logoutPopup({ account })}
+          >
+            Sign out
+          </button>
+        </header>
+
+        {dashboardClient.isDemo && (
+          <div className="demo-banner" role="status">Demo data — illustrative only; not live tenant information.</div>
+        )}
+        <main className="main">
+          <Routes>
+            <Route path="/" element={<Overview />} />
+            <Route path="/:key" element={<ServicePage />} />
+          </Routes>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
   return (
     <>
       <UnauthenticatedTemplate>
-        <main className="main">
-          <section className="card">
-            <h1>M365 Tenant Hub</h1>
-            <p className="sub">Sign in with a work account to see the health of your Microsoft 365 tenant.</p>
-            <button type="button" className="btn p" onClick={signIn}>Sign in with Microsoft</button>
-          </section>
-        </main>
+        <SignIn />
       </UnauthenticatedTemplate>
 
       <AuthenticatedTemplate>
         <TenantGate>
-          <div className="app">
-            <aside className="side">
-              <div className="brand">
-                <LayoutDashboard />
-                <div>M365 Tenant Hub<small>Multi-tenant admin insights</small></div>
-              </div>
-              <nav className="nav" aria-label="Services">
-                <NavLink to="/" end className={active}><LayoutDashboard /><span>Overview</span></NavLink>
-                {groups.map((g) => (
-                  <Fragment key={g}>
-                    <div className="lbl">{g}</div>
-                    {SERVICES.filter((s) => s.group === g).map((s) => {
-                      const Icon = ICONS[s.key];
-                      return (
-                        <NavLink key={s.key} to={`/${s.key}`} className={active}><Icon /><span>{s.label}</span></NavLink>
-                      );
-                    })}
-                  </Fragment>
-                ))}
-              </nav>
-            </aside>
-            <div className="content">
-              <header className="tb">
-                <span className="crumb">Signed in as <b>{accounts[0]?.username}</b></span>
-                <span className="sp" />
-                <button type="button" className="btn" onClick={() => instance.logoutPopup()}>Sign out</button>
-              </header>
-              <main className="main">
-                <Routes>
-                  <Route path="/" element={<Overview />} />
-                  <Route path="/:key" element={<ServicePage />} />
-                </Routes>
-              </main>
-            </div>
-          </div>
+          <Shell />
         </TenantGate>
       </AuthenticatedTemplate>
     </>

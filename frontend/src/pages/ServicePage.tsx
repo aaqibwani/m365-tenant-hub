@@ -1,42 +1,184 @@
 import { SERVICES, type ServiceSnapshot } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
-import { api } from '../api';
-import { Header, KpiCard, Table } from '../components';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { dashboardClient, getConsentInfo } from '../data/client';
+import {
+  Header, KpiCard, Table, StatePanel, Pill, worst,
+} from '../components';
 
 export default function ServicePage() {
   const { key = '' } = useParams();
-  const svc = SERVICES.find((s) => s.key === key);
+  const svc = SERVICES.find((service) => service.key === key);
   const qc = useQueryClient();
+
   const q = useQuery({
     queryKey: ['service', key],
-    queryFn: () => api<ServiceSnapshot>(`/services/${key}`),
+    queryFn: () => dashboardClient.getService(svc!.key),
     enabled: !!svc,
-    refetchInterval: (query) => (query.state.data?.pending ? 4000 : false),
-  });
-  const me = useQuery({ queryKey: ['me'], queryFn: () => api<{ consentUrl: string }>('/me') });
-  const refresh = useMutation({
-    mutationFn: () => api(`/services/${key}/refresh`, 'POST'),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['service', key] }),
+    refetchInterval: (query) =>
+      query.state.data?.pending ? 4000 : false,
   });
 
-  if (!svc) return <div className="card">Unknown service.</div>;
-  const s = q.data;
+  const me = useQuery({
+    queryKey: ['me'],
+    queryFn: () => getConsentInfo(),
+    enabled: !!svc,
+  });
+
+  const refresh = useMutation({
+    mutationFn: () => dashboardClient.refreshService(svc!.key),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['service', key] });
+    },
+  });
+
+  if (!svc) {
+    return (
+      <StatePanel
+        state="empty"
+        title="Service not found"
+        description="The requested service does not exist in the service registry."
+        action={<Link className="text-link" to="/">Back to overview</Link>}
+      />
+    );
+  }
+
+  const snapshot = q.data;
+  const waiting = !!snapshot?.pending && !snapshot.kpis.length;
+  const status = snapshot
+    ? snapshot.error || snapshot.notImplemented || waiting
+      ? 'in'
+      : worst(snapshot.kpis)
+    : 'in';
 
   return (
-    <>
-      <Header title={svc.label} desc="Collected from Microsoft Graph on a schedule" at={s?.collectedAt || undefined} onRefresh={() => refresh.mutate()} busy={refresh.isPending || !!s?.pending} />
-      {refresh.error && <div className="card err">{(refresh.error as Error).message}</div>}
-      {(q.isLoading || (s?.pending && !s.kpis.length)) && <p className="sub">Collecting data from Microsoft 365…</p>}
-      {s?.error && (
-        <div className="card err">
-          Collection failed: {s.error}. If this tenant has not consented yet,{' '}
-          <a href={me.data?.consentUrl}>grant admin consent</a>, then refresh.
+    <div className="dashboard-page">
+      <Link className="back-link" to="/">
+        <ArrowLeft size={16} /> Overview
+      </Link>
+
+      <Header
+        title={svc.label}
+        desc="Service health, configuration and operational insights."
+        at={snapshot?.collectedAt || undefined}
+        onRefresh={() => refresh.mutate()}
+        busy={refresh.isPending || !!snapshot?.pending}
+      />
+
+      {snapshot && !snapshot.pending && !snapshot.error && !snapshot.notImplemented && (
+        <div className="service-summary">
+          <Pill s={status} />
+          <span className="caption">
+            {snapshot.kpis.length} indicators reported by this collector
+          </span>
         </div>
       )}
-      {s?.notImplemented && <div className="card">There is no collector for {svc.label} yet. Add one in backend/src/collectors.</div>}
-      <section className="g4">{s?.kpis.map((k) => <KpiCard key={k.label} k={k} />)}</section>
-      <section className="g2">{s?.tables.map((t) => <Table key={t.title} t={t} />)}</section>
-    </>
+
+      {refresh.error && (
+        <StatePanel
+          state="failed"
+          title="Refresh failed"
+          description={(refresh.error as Error).message}
+        />
+      )}
+
+      {q.isLoading && <StatePanel state="loading" />}
+
+      {q.error && (
+        <StatePanel
+          state="failed"
+          title="Could not load service data"
+          description={(q.error as Error).message}
+          action={
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => q.refetch()}
+            >
+              Try again
+            </button>
+          }
+        />
+      )}
+
+      {snapshot?.error && (
+        <StatePanel
+          state="failed"
+          title="Collection failed"
+          description={snapshot.error}
+          action={
+            me.data?.consentUrl ? (
+              <a
+                className="button secondary"
+                href={me.data.consentUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Review admin consent <ExternalLink size={15} />
+              </a>
+            ) : undefined
+          }
+        />
+      )}
+
+      {snapshot?.notImplemented && (
+        <StatePanel
+          state="unsupported"
+          title="Collector not implemented"
+          description={`There is no data collector for ${svc.label} yet. A collector can be added in backend/src/collectors.`}
+        />
+      )}
+
+      {waiting && <StatePanel state="loading" />}
+
+      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
+        <>
+          <section className="section-block">
+            <div className="section-heading">
+              <div>
+                <h2>Key indicators</h2>
+                <p className="caption">
+                  Current metrics reported by Microsoft 365
+                </p>
+              </div>
+            </div>
+
+            {snapshot.kpis.length ? (
+              <div className="kpi-grid">
+                {snapshot.kpis.map((kpi) => (
+                  <KpiCard key={kpi.label} k={kpi} />
+                ))}
+              </div>
+            ) : (
+              <StatePanel
+                state="empty"
+                title="No indicators available"
+                description="This collection did not return any KPI values."
+              />
+            )}
+          </section>
+
+          {snapshot.tables.length > 0 && (
+            <section className="section-block">
+              <div className="section-heading">
+                <div>
+                  <h2>Details</h2>
+                  <p className="caption">
+                    Records and findings returned by the collector
+                  </p>
+                </div>
+              </div>
+
+              <div className="data-table-grid">
+                {snapshot.tables.map((table) => (
+                  <Table key={table.title} t={table} />
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
   );
 }
