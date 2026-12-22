@@ -10,12 +10,68 @@ export interface Kpi {
   status: Status;
   statusText: string;
   hint: string;
+  /** Compared to an older snapshot when history exists (e.g. 7d). */
+  trend?: 'up' | 'down' | 'flat';
+  trendDetail?: string;
 }
 
 export interface DataTable {
   title: string;
   columns: string[];
   rows: string[][];
+}
+
+export interface InsightEvidence {
+  id: 'I14' | 'I06' | 'I02' | 'I07' | 'I26';
+  title: string;
+  state: 'ready' | 'warming' | 'incomplete' | 'delayed' | 'unavailable';
+  asOf?: string;
+  coverage: string;
+  confidence: 'high' | 'medium' | 'unknown';
+  action: string;
+  detail: string;
+  deviceContext?: string;
+  auditContext?: string;
+  status: Status;
+}
+
+export interface InsightResult {
+  evidence: InsightEvidence;
+  kpis: Kpi[];
+  tables: DataTable[];
+}
+
+export interface DeliveryInput {
+  messageId: string;
+  recipient: string;
+  start: string;
+  end: string;
+}
+
+export interface DeliveryResult {
+  state: 'matched' | 'notFound' | 'ambiguous' | 'unavailable';
+  status?: string;
+  receivedAt?: string;
+  events?: { at: string; event: string }[];
+  defenderAction?: string;
+  defenderUnavailable?: boolean;
+}
+
+export interface CorrelatedInsight {
+  id: string;
+  severity: Status;
+  title: string;
+  detail: string;
+  services: ServiceKey[];
+}
+
+export interface MaesterSummary {
+  collectedAt: string;
+  passCount: number;
+  failCount: number;
+  skippedCount: number;
+  posturePct: number;
+  topFailures: { id: string; title: string; severity?: string }[];
 }
 
 export interface ServiceSnapshot {
@@ -26,6 +82,21 @@ export interface ServiceSnapshot {
   error?: string;
   notImplemented?: boolean;
   pending?: boolean;
+  findings?: InsightResult[];
+  deliveryLookup?: boolean;
+}
+
+export interface OverviewPayload {
+  services: ServiceSnapshot[];
+  insights: CorrelatedInsight[];
+  maester?: MaesterSummary;
+}
+
+export interface UserLookupHit {
+  service: ServiceKey;
+  source: string;
+  columns: string[];
+  row: string[];
 }
 
 export const SERVICES: { key: ServiceKey; label: string; group: string }[] = [

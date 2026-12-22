@@ -1,31 +1,19 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
-import { SERVICES, type ServiceKey } from '@hub/shared';
-import {
-  Activity, Cloud, CreditCard, FileCheck, Globe, KeyRound, Laptop,
-  LayoutDashboard, Mail, ShieldCheck, Users, type LucideIcon,
-} from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { SERVICES } from '@hub/shared';
+import { LayoutDashboard, UserSearch } from 'lucide-react';
+import { Fragment, type ReactNode } from 'react';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import { dashboardClient } from './data/client';
-import { apiScopes } from './msal';
+import { BrandMark } from './components/BrandMark';
+import { ServiceLogo } from './components/ServiceLogo';
+import { ShellTopbar } from './components/ShellTopbar';
 import Overview from './pages/Overview';
 import Onboarding from './pages/Onboarding';
 import ServicePage from './pages/ServicePage';
-
-const ICONS: Record<ServiceKey, LucideIcon> = {
-  exchange: Mail,
-  sharepoint: Globe,
-  onedrive: Cloud,
-  teams: Users,
-  entra: KeyRound,
-  defender: ShieldCheck,
-  intune: Laptop,
-  purview: FileCheck,
-  licensing: CreditCard,
-  health: Activity,
-};
+import SignIn from './pages/SignIn';
+import UserLookup from './pages/UserLookup';
 
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
@@ -102,45 +90,6 @@ function TenantGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function SignIn() {
-  const { instance } = useMsal();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  const signIn = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await instance.loginPopup({ scopes: apiScopes });
-      instance.setActiveAccount(result.account);
-    } catch (e) {
-      setError((e as Error).message || 'Sign-in failed.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <main className="main">
-      <section className="card">
-        <h1>M365 Tenant Hub</h1>
-        <p className="sub">
-          Sign in with a work account to see the health of your Microsoft 365 tenant.
-        </p>
-        {error && <p className="err" role="alert">{error}</p>}
-        <button
-          type="button"
-          className="btn p"
-          onClick={signIn}
-          disabled={busy}
-        >
-          {busy ? 'Signing in…' : 'Sign in with Microsoft'}
-        </button>
-      </section>
-    </main>
-  );
-}
-
 function Shell() {
   const { instance, accounts } = useMsal();
   const account = instance.getActiveAccount() ?? accounts[0];
@@ -149,7 +98,7 @@ function Shell() {
     <div className="app">
       <aside className="side">
         <div className="brand">
-          <LayoutDashboard />
+          <BrandMark plain />
           <div>
             M365 Tenant Hub
             <small>Multi-tenant admin insights</small>
@@ -157,46 +106,47 @@ function Shell() {
         </div>
 
         <nav className="nav" aria-label="Services">
+          <div className="lbl">Main</div>
           <NavLink to="/" end className={active}>
             <LayoutDashboard />
             <span>Overview</span>
+          </NavLink>
+          <NavLink to="/lookup" className={active}>
+            <UserSearch />
+            <span>User lookup</span>
           </NavLink>
 
           {groups.map((group) => (
             <Fragment key={group}>
               <div className="lbl">{group}</div>
-              {SERVICES.filter((service) => service.group === group).map((service) => {
-                const Icon = ICONS[service.key];
-                return (
-                  <NavLink
-                    key={service.key}
-                    to={`/${service.key}`}
-                    className={active}
-                  >
-                    <Icon />
-                    <span>{service.label}</span>
-                  </NavLink>
-                );
-              })}
+              {SERVICES.filter((service) => service.group === group).map((service) => (
+                <NavLink
+                  key={service.key}
+                  to={`/${service.key}`}
+                  className={active}
+                >
+                  <span className="nav-service-logo" aria-hidden>
+                    <ServiceLogo service={service.key} size={20} />
+                  </span>
+                  <span>{service.label}</span>
+                </NavLink>
+              ))}
             </Fragment>
           ))}
         </nav>
+
+        <div className="side-promo">
+          <h5>Tenant insights</h5>
+          <p>Snapshot-based health and configuration across your Microsoft 365 workloads.</p>
+        </div>
       </aside>
 
       <div className="content">
-        <header className="tb">
-          <span className="crumb">
-            Signed in as <b>{account?.name ?? account?.username ?? 'User'}</b>
-          </span>
-          <span className="sp" />
-          <button
-            type="button"
-            className="btn"
-            onClick={() => instance.logoutPopup({ account })}
-          >
-            Sign out
-          </button>
-        </header>
+        <ShellTopbar
+          displayName={account?.name}
+          username={account?.username}
+          onSignOut={() => instance.logoutPopup({ account })}
+        />
 
         {dashboardClient.isDemo && (
           <div className="demo-banner" role="status">Demo data — illustrative only; not live tenant information.</div>
@@ -204,6 +154,7 @@ function Shell() {
         <main className="main">
           <Routes>
             <Route path="/" element={<Overview />} />
+            <Route path="/lookup" element={<UserLookup />} />
             <Route path="/:key" element={<ServicePage />} />
           </Routes>
         </main>

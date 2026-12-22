@@ -1,4 +1,4 @@
-import { SERVICES, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
+import { SERVICES, type OverviewPayload, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
 import type { DashboardClient } from './client';
 
 const collectedAt = new Date().toISOString();
@@ -48,8 +48,26 @@ const byKey = new Map<ServiceKey, ServiceSnapshot>(
 export const mockClient: DashboardClient = {
   isDemo: true,
 
-  async getOverview() {
-    return demoSnapshots;
+  async getOverview(): Promise<OverviewPayload> {
+    return { services: demoSnapshots, insights: [], maester: undefined };
+  },
+
+  async lookupUser(upn: string) {
+    return {
+      upn,
+      hits: demoSnapshots.flatMap((snapshot) =>
+        snapshot.tables.flatMap((table) =>
+          table.rows
+            .filter((row) => row.join(' ').toLowerCase().includes(upn.toLowerCase()))
+            .map((row) => ({
+              service: snapshot.service,
+              source: table.title,
+              columns: table.columns,
+              row,
+            })),
+        ),
+      ),
+    };
   },
 
   async getService(key) {

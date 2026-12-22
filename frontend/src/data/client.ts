@@ -1,18 +1,19 @@
-import type { ServiceKey, ServiceSnapshot } from '@hub/shared';
+import type { OverviewPayload, ServiceKey, ServiceSnapshot, UserLookupHit } from '@hub/shared';
 import { api } from '../api';
 
 export interface DashboardClient {
   readonly isDemo: boolean;
-  getOverview(): Promise<ServiceSnapshot[]>;
+  getOverview(): Promise<OverviewPayload>;
   getService(key: ServiceKey): Promise<ServiceSnapshot>;
   refreshAll(): Promise<void>;
   refreshService(key: ServiceKey): Promise<void>;
+  lookupUser(upn: string): Promise<{ upn: string; hits: UserLookupHit[] }>;
 }
 
 const liveClient: DashboardClient = {
   isDemo: false,
 
-  getOverview: () => api<ServiceSnapshot[]>('/overview'),
+  getOverview: () => api<OverviewPayload>('/overview'),
 
   getService: (key) => api<ServiceSnapshot>(`/services/${key}`),
 
@@ -23,6 +24,8 @@ const liveClient: DashboardClient = {
   refreshService: async (key) => {
     await api<unknown>(`/services/${key}/refresh`, 'POST');
   },
+
+  lookupUser: (upn) => api<{ upn: string; hits: UserLookupHit[] }>(`/users/${encodeURIComponent(upn)}`),
 };
 
 const useDemo =
@@ -49,6 +52,8 @@ export const dashboardClient: DashboardClient = {
   refreshAll: async () => (await getClient()).refreshAll(),
 
   refreshService: async (key) => (await getClient()).refreshService(key),
+
+  lookupUser: async (upn) => (await getClient()).lookupUser(upn),
 };
 
 // This endpoint always uses the authenticated backend.

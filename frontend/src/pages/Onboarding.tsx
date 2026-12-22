@@ -1,4 +1,5 @@
 import { Check, Copy, ExternalLink, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
+import { BrandMark } from '../components/BrandMark';
 
 interface OnboardingData {
   tenantStatus: 'pending' | 'active' | 'revoked';
@@ -47,7 +48,7 @@ export default function Onboarding({
     <main className="onboarding">
       <header className="onboard-top">
         <div className="brand">
-          <span className="brand-mark"><ShieldCheck size={22} /></span>
+          <BrandMark plain />
           <b>M365 Tenant Hub</b>
         </div>
 

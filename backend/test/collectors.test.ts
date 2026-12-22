@@ -3,6 +3,8 @@ import type { Graph } from '../src/graph';
 import { teams } from '../src/collectors/teams';
 import { entra, licensing } from '../src/collectors/tenant';
 import { exchange, sharepoint } from '../src/collectors/usage';
+import { cfg } from '../src/config';
+import { present } from '../src/insights/evidence';
 
 // A stand-in for Graph: the first route whose key appears in the path answers, and Errors are thrown.
 function fakeGraph(routes: Record<string, unknown>): Graph {
@@ -28,6 +30,34 @@ const DAY = 864e5;
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
 const kpiOf = (out: { kpis: { label: string; value: string }[] }, label: string) => out.kpis.find((k) => k.label === label)!;
 
+describe('opt-in Graph collection', () => {
+  it('replaces the sign-in sample even on denial and never uses another feed for unavailable reports', async () => {
+    const tid = '11111111-1111-1111-1111-111111111111';
+    const calls: string[] = [];
+    const g = fakeGraph({
+      '/auditLogs/signIns': (p: string) => { calls.push(p); return new Error('Graph 403'); },
+      getSharePointSiteUsageDetail: new Error('Graph 403'),
+      '/admin/sharepoint/settings': { sharingCapability: 'disabled' },
+    });
+    cfg.GRAPH_INSIGHTS[tid] = ['I02', 'I06'];
+    try {
+      const result = await entra(g, tid);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).not.toContain('$top=500');
+      expect(result.findings?.[0].evidence).toMatchObject({ id: 'I02', state: 'unavailable' });
+      expect(result.kpis.some(k => k.label === 'Sign-in failures, 24h')).toBe(false);
+      const sites = await sharepoint(g, tid);
+      expect(sites.findings?.[0].evidence).toMatchObject({ id: 'I06', state: 'unavailable' });
+      expect(kpiOf(sites, 'Tenant external sharing').value).toBe('Org only');
+      const snapshot = { ...sites, service: 'sharepoint' as const, collectedAt: new Date().toISOString() };
+      expect(present(snapshot, tid).findings).toHaveLength(1);
+      expect(present(snapshot, 'another').findings).toHaveLength(0);
+    } finally {
+      delete cfg.GRAPH_INSIGHTS[tid];
+    }
+  });
+});
+
 describe('usage collectors', () => {
   it('flags sites near quota and inactive sites, and ignores deleted ones', async () => {
     const site = (n: string, usedGb: number, last: string, isDeleted = false) => ({
@@ -41,7 +71,7 @@ describe('usage collectors', () => {
       getSharePointSiteUsageDetail: [site('a', 95, ago(1)), site('b', 100, ago(2)), site('c', 10, ago(400)), site('d', 99, ago(1), true)],
     });
     const out = await sharepoint(g, 't');
-    expect(kpiOf(out, 'Sites at 90% of quota or more')).toMatchObject({ value: '2', statusText: '1 full' });
+    expect(kpiOf(out, 'Sites at 90% of reported allocation or more')).toMatchObject({ value: '2', statusText: '1 at limit' });
     expect(kpiOf(out, 'Inactive sites, 180 days').value).toBe('1');
     expect(out.tables[0].rows[0][0]).toBe('https://contoso.sharepoint.com/sites/b');
   });
@@ -98,7 +128,7 @@ describe('teams', () => {
 });
 
 describe('sharepoint tenant settings', () => {
-  it('adds the tenant sharing level and lists sites without an owner', async () => {
+  it('adds the tenant sharing level without inferring owner status from a blank report field', async () => {
     const site = (n: string, owner: string) => ({
       siteUrl: `https://c.sharepoint.com/sites/${n}`,
       storageUsedInBytes: GB,
@@ -112,7 +142,8 @@ describe('sharepoint tenant settings', () => {
       getSharePointSiteUsageDetail: [site('x', ''), site('y', 'o@c.com')],
     });
     const out = await sharepoint(g, 't');
-    expect(kpiOf(out, 'Sites without an owner').value).toBe('1');
+    expect(out.kpis.some((k) => k.label.includes('owner'))).toBe(false);
+    expect(out.findings).toEqual([]);
     expect(kpiOf(out, 'Tenant external sharing').value).toBe('Anyone');
     expect(kpiOf(out, 'Tenant storage quota').value).toBe('n/a');
   });

@@ -1,23 +1,120 @@
-import { SERVICES, type ServiceSnapshot } from '@hub/shared';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  SERVICES,
+  type Kpi,
+  type ServiceSnapshot,
+} from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, AlertCircle, AlertTriangle, CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
+import { GraphEvidence } from '../components/GraphEvidence';
+import { ServiceLogo, serviceMeta } from '../components/ServiceLogo';
 import {
-  Header, Pill, STATUS_LABEL, StatePanel, worst,
+  Header, KPI_TONE, Pill, StatCard, STATUS_LABEL, StatePanel, kpiAnchorId, worst,
 } from '../components';
+
+type GridFilter = 'all' | 'attention' | 'critical' | 'warning' | 'healthy' | 'collecting';
 
 const label = (key: string) =>
   SERVICES.find((service) => service.key === key)?.label ?? key;
 
+function snapshotState(snapshot: ServiceSnapshot) {
+  const waiting = !!snapshot.pending && !snapshot.kpis.length;
+  const failed = !!snapshot.error;
+  const planned = !!snapshot.notImplemented;
+  const unavailable = waiting || failed || planned;
+  const status = unavailable ? 'in' : worst(snapshot.kpis);
+  const statusLabel = waiting
+    ? 'Collecting'
+    : failed
+      ? 'Error'
+      : planned
+        ? 'Planned'
+        : STATUS_LABEL[status];
+
+  return { waiting, failed, planned, unavailable, status, statusLabel };
+}
+
+function severityRank(snapshot: ServiceSnapshot): number {
+  const { unavailable, failed, waiting, planned, status } = snapshotState(snapshot);
+  if (!unavailable) {
+    if (status === 'cr') return 0;
+    if (status === 'wn') return 10;
+    if (status === 'ok') return 20;
+    return 30;
+  }
+  if (failed) return 5;
+  if (waiting) return 40;
+  if (planned) return 50;
+  return 45;
+}
+
+function compareSnapshots(a: ServiceSnapshot, b: ServiceSnapshot) {
+  const byRank = severityRank(a) - severityRank(b);
+  if (byRank !== 0) return byRank;
+  return label(a.service).localeCompare(label(b.service));
+}
+
+function formatRelativeTime(iso?: string) {
+  if (!iso) return null;
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return null;
+  const sec = Math.round((then - Date.now()) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const absSec = Math.abs(sec);
+  if (absSec < 60) return rtf.format(Math.round(sec), 'second');
+  const min = Math.round(sec / 60);
+  if (Math.abs(min) < 60) return rtf.format(min, 'minute');
+  const hr = Math.round(min / 60);
+  if (Math.abs(hr) < 48) return rtf.format(hr, 'hour');
+  return rtf.format(Math.round(hr / 24), 'day');
+}
+
+function matchesFilter(snapshot: ServiceSnapshot, filter: GridFilter) {
+  if (filter === 'all') return true;
+  const { status, waiting, failed, planned } = snapshotState(snapshot);
+  if (filter === 'collecting') return waiting;
+  if (filter === 'critical') return !waiting && !failed && !planned && status === 'cr';
+  if (filter === 'warning') return !waiting && !failed && !planned && status === 'wn';
+  if (filter === 'healthy') return !waiting && !failed && !planned && status === 'ok';
+  if (filter === 'attention') return failed || (!waiting && !planned && (status === 'cr' || status === 'wn'));
+  return true;
+}
+
+function issueSummary(snapshot: ServiceSnapshot) {
+  const critical = snapshot.kpis.filter((kpi) => kpi.status === 'cr').length;
+  const warning = snapshot.kpis.filter((kpi) => kpi.status === 'wn').length;
+  if (critical > 0 && warning > 0) {
+    return `${critical} critical, ${warning} to review`;
+  }
+  if (critical > 0) {
+    return `${critical} critical KPI${critical === 1 ? '' : 's'}`;
+  }
+  if (warning > 0) {
+    return `${warning} KPI${warning === 1 ? '' : 's'} to review`;
+  }
+  return null;
+}
+
 export default function Overview() {
   const qc = useQueryClient();
+  const [gridFilter, setGridFilter] = useState<GridFilter>('all');
+  const servicesSectionRef = useRef<HTMLElement>(null);
+
+  const focusServices = (filter: GridFilter) => {
+    setGridFilter(filter);
+    requestAnimationFrame(() => {
+      servicesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
 
   const q = useQuery({
     queryKey: ['overview'],
     queryFn: () => dashboardClient.getOverview(),
     refetchInterval: (query) =>
-      query.state.data?.some((snapshot) => snapshot.pending) ? 4000 : false,
+      query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 :
+        query.state.data?.services?.some((snapshot) => snapshot.findings?.length) ? 60_000 : false,
   });
 
   const refresh = useMutation({
@@ -25,7 +122,9 @@ export default function Overview() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['overview'] }),
   });
 
-  const snaps = q.data ?? [];
+  const snaps = q.data?.services ?? [];
+  const insights = q.data?.insights ?? [];
+  const maester = q.data?.maester;
 
   const attention = snaps
     .flatMap((snapshot) =>
@@ -40,6 +139,35 @@ export default function Overview() {
     .slice(0, 8);
 
   const collectedAt = snaps.find((snapshot) => snapshot.collectedAt)?.collectedAt;
+
+  const serviceStats = useMemo(() => {
+    let criticalServices = 0;
+    let warningServices = 0;
+    let healthyServices = 0;
+    let collectingCount = 0;
+
+    for (const snapshot of snaps) {
+      const { unavailable, status, waiting, failed, planned } = snapshotState(snapshot);
+      if (waiting) collectingCount += 1;
+      if (failed || planned) continue;
+      if (waiting) continue;
+      if (status === 'cr') criticalServices += 1;
+      else if (status === 'wn') warningServices += 1;
+      else if (status === 'ok') healthyServices += 1;
+    }
+
+    return { criticalServices, warningServices, healthyServices, collectingCount };
+  }, [snaps]);
+
+  const filteredSnapshots = useMemo(
+    () =>
+      snaps
+        .filter((snapshot) => matchesFilter(snapshot, gridFilter))
+        .sort(compareSnapshots),
+    [snaps, gridFilter],
+  );
+
+  const visibleCount = filteredSnapshots.length;
 
   return (
     <div className="dashboard-page">
@@ -59,8 +187,64 @@ export default function Overview() {
         />
       )}
 
+      {insights.length > 0 && (
+        <section className="insight-stack" aria-label="Correlated insights">
+          {insights.map((insight) => (
+            <article key={insight.id} className={`card insight-banner ${KPI_TONE[insight.severity]}`}>
+              <strong>{insight.title}</strong>
+              <p>{insight.detail}</p>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {!q.error && <GraphEvidence snapshots={snaps} overview />}
+
+      {maester && (
+        <section className="card maester-summary" aria-label="Maester posture">
+          <div className="card-heading">
+            <h2>Configuration posture (Maester)</h2>
+            <span className="caption">
+              Last run {formatRelativeTime(maester.collectedAt) ?? maester.collectedAt}
+            </span>
+          </div>
+          <p className="page-lead">
+            {maester.posturePct}% pass · {maester.failCount} failing · {maester.passCount} passed
+          </p>
+          {maester.topFailures.length > 0 && (
+            <ul className="maester-failures">
+              {maester.topFailures.map((f) => (
+                <li key={f.id}>
+                  <code>{f.id}</code> {f.title}
+                  {f.severity ? ` (${f.severity})` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {q.isLoading && (
-        <StatePanel state="loading" />
+        <>
+          <div className="stat-grid" aria-hidden>
+            {[0, 1, 2, 3].map((key) => (
+              <article className="card stat-card" key={key}>
+                <div className="skeleton stat-skeleton-icon" />
+                <div className="stat-body">
+                  <div className="skeleton short" />
+                  <div className="skeleton" />
+                </div>
+              </article>
+            ))}
+          </div>
+          <section className="section-block" aria-busy="true" aria-label="Loading services">
+            <div className="job-grid">
+              {SERVICES.map((service) => (
+                <div className="card job-card job-card-skeleton" key={service.key} />
+              ))}
+            </div>
+          </section>
+        </>
       )}
 
       {q.error && (
@@ -82,73 +266,98 @@ export default function Overview() {
 
       {!q.isLoading && !q.error && (
         <>
-          <section className="section-block">
-            <div className="section-heading">
+          <section className="stat-grid" aria-label="Tenant summary">
+            <StatCard
+              label="Action needed"
+              value={serviceStats.criticalServices}
+              hint="Services with a critical overall status"
+              tone="tone-danger"
+              icon={<AlertTriangle size={22} />}
+              active={gridFilter === 'critical'}
+              onClick={() => focusServices('critical')}
+            />
+            <StatCard
+              label="Review"
+              value={serviceStats.warningServices}
+              hint="Services with warnings to triage"
+              tone="tone-warning"
+              icon={<AlertCircle size={22} />}
+              active={gridFilter === 'warning'}
+              onClick={() => focusServices('warning')}
+            />
+            <StatCard
+              label="Healthy services"
+              value={serviceStats.healthyServices}
+              hint={`of ${snaps.length} connected workloads`}
+              tone="tone-success"
+              icon={<ShieldCheck size={22} />}
+              active={gridFilter === 'healthy'}
+              onClick={() => focusServices('healthy')}
+            />
+            <StatCard
+              label="Collecting"
+              value={serviceStats.collectingCount}
+              hint="Snapshots still in progress"
+              tone="tone-primary"
+              icon={<LoaderCircle size={22} className={serviceStats.collectingCount ? 'spin' : ''} />}
+              active={gridFilter === 'collecting'}
+              onClick={() => focusServices('collecting')}
+            />
+          </section>
+
+          <section className="section-block" ref={servicesSectionRef} id="overview-services">
+            <div className="section-heading section-heading-wrap">
               <div>
-                <h2>Services</h2>
+                <h2 className="section-title">Microsoft 365 services</h2>
                 <p className="caption">
-                  Health and collection status across connected workloads
+                  Sorted with issues first — open a service or a metric for details
                 </p>
               </div>
-              <span className="caption">{snaps.length} services</span>
+              <div className="section-tools">
+                <div className="filter-chips" role="group" aria-label="Filter services">
+                  <FilterChip
+                    active={gridFilter === 'all'}
+                    onClick={() => setGridFilter('all')}
+                  >
+                    All ({snaps.length})
+                  </FilterChip>
+                  <FilterChip
+                    active={gridFilter === 'attention' || gridFilter === 'critical' || gridFilter === 'warning'}
+                    onClick={() => setGridFilter('attention')}
+                  >
+                    Needs attention
+                  </FilterChip>
+                  <FilterChip
+                    active={gridFilter === 'healthy'}
+                    onClick={() => setGridFilter('healthy')}
+                  >
+                    Healthy
+                  </FilterChip>
+                </div>
+                <span className="caption">{visibleCount} shown</span>
+              </div>
             </div>
 
-            <div className="service-grid">
-              {snaps.map((snapshot) => {
-                const waiting = !!snapshot.pending && !snapshot.kpis.length;
-                const failed = !!snapshot.error;
-                const planned = !!snapshot.notImplemented;
-                const unavailable = waiting || failed || planned;
-                const status = unavailable ? 'in' : worst(snapshot.kpis);
+            {filteredSnapshots.length === 0 && snaps.length > 0 && (
+              <StatePanel
+                state="empty"
+                title="No services match this filter"
+                description="Try another filter or show all services."
+                action={
+                  <button type="button" className="button secondary" onClick={() => setGridFilter('all')}>
+                    Show all
+                  </button>
+                }
+              />
+            )}
 
-                return (
-                  <article className="card service-card" key={snapshot.service}>
-                    <div className="service-card-top">
-                      <div>
-                        <h3>{label(snapshot.service)}</h3>
-                        <span className="caption">
-                          {snapshot.service}
-                        </span>
-                      </div>
-                      <Pill s={status}>
-                        {waiting
-                          ? 'Collecting'
-                          : failed
-                            ? 'Error'
-                            : planned
-                              ? 'Planned'
-                              : STATUS_LABEL[status]}
-                      </Pill>
-                    </div>
-
-                    {unavailable ? (
-                      <p className="service-card-message">
-                        {waiting
-                          ? 'Collecting data from Microsoft 365…'
-                          : failed
-                            ? 'Collection failed. Open this service for details.'
-                            : 'A collector is not available yet.'}
-                      </p>
-                    ) : (
-                      <div className="service-metrics">
-                        {snapshot.kpis.slice(0, 3).map((kpi) => (
-                          <div className="service-metric" key={kpi.label}>
-                            <strong>{kpi.value}</strong>
-                            <span>{kpi.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <Link className="service-card-link" to={`/${snapshot.service}`}>
-                      View service <ArrowRight size={15} />
-                    </Link>
-                  </article>
-                );
-              })}
+            <div className="job-grid">
+              {filteredSnapshots.map((snapshot) => (
+                <ServiceJobCard key={snapshot.service} snapshot={snapshot} />
+              ))}
             </div>
 
-            {snaps.length === 0 && !q.isLoading && (
+            {snaps.length === 0 && (
               <StatePanel
                 state="empty"
                 title="No service data yet"
@@ -160,7 +369,7 @@ export default function Overview() {
           <section className="section-block">
             <div className="section-heading">
               <div>
-                <h2>Prioritized actions</h2>
+                <h2 className="section-title">Prioritized actions</h2>
                 <p className="caption">
                   Issues ranked by severity across your tenant
                 </p>
@@ -188,9 +397,13 @@ export default function Overview() {
                       className="attention-item"
                       key={`${snapshot.service}-${kpi.label}`}
                     >
-                      <div className="attention-icon">
-                        <AlertCircle size={18} />
-                      </div>
+                      <Link
+                        className="attention-service-logo"
+                        to={`/${snapshot.service}`}
+                        aria-label={label(snapshot.service)}
+                      >
+                        <ServiceLogo service={snapshot.service} size={36} />
+                      </Link>
                       <div className="attention-content">
                         <div className="attention-title">
                           <strong>{label(snapshot.service)}: {kpi.label}</strong>
@@ -214,5 +427,102 @@ export default function Overview() {
         </>
       )}
     </div>
+  );
+}
+
+function FilterChip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={`filter-chip${active ? ' active' : ''}`}
+      aria-pressed={active}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
+  const { unavailable, status, statusLabel, waiting, failed, planned } = snapshotState(snapshot);
+  const { group } = serviceMeta(snapshot.service);
+  const updated = formatRelativeTime(snapshot.collectedAt);
+  const issues = !unavailable ? issueSummary(snapshot) : null;
+  const displayKpis: (Kpi | null)[] = unavailable
+    ? [null, null, null]
+    : [...snapshot.kpis.slice(0, 3), null, null, null].slice(0, 3);
+  const servicePath = `/${snapshot.service}`;
+
+  return (
+    <article
+      className={`card job-card job-card--${unavailable ? 'pending' : status}`}
+    >
+      <div className="job-card-header">
+        <Link className="job-card-identity" to={servicePath}>
+          <ServiceLogo service={snapshot.service} size={44} />
+          <div className="job-card-identity-text">
+            <h3 className="job-card-title">{label(snapshot.service)}</h3>
+            <p className="job-card-group">{group}</p>
+          </div>
+        </Link>
+        <div className="job-card-status">
+          <Pill s={unavailable ? 'in' : status}>{statusLabel}</Pill>
+        </div>
+      </div>
+
+      <div className="job-card-body">
+        {updated && (
+          <p className="job-card-updated">Updated {updated}</p>
+        )}
+
+        {issues && (
+          <p className="job-card-issues">{issues}</p>
+        )}
+
+        {unavailable && (
+          <p className="job-card-message">
+            {waiting
+              ? 'Collecting data from Microsoft 365…'
+              : failed
+                ? 'Collection failed. Open the service for details.'
+                : 'A collector is not available yet.'}
+          </p>
+        )}
+      </div>
+
+      <div className="job-card-metrics">
+        {displayKpis.map((kpi, index) => {
+          const key = kpi?.label ?? `placeholder-${index}`;
+          if (!kpi) {
+            return (
+              <div className="job-metric job-metric-static" key={key} aria-hidden>
+                <span className="job-metric-label job-metric-placeholder">—</span>
+                <strong className="job-metric-value job-metric-placeholder">—</strong>
+              </div>
+            );
+          }
+
+          return (
+            <Link
+              className="job-metric job-metric-link"
+              key={key}
+              to={`${servicePath}#${kpiAnchorId(kpi.label)}`}
+              aria-label={`${label(snapshot.service)}: ${kpi.label}, ${kpi.value}`}
+            >
+              <span className="job-metric-label" title={kpi.label}>{kpi.label}</span>
+              <strong className={`job-metric-value ${KPI_TONE[kpi.status]}`}>{kpi.value}</strong>
+            </Link>
+          );
+        })}
+      </div>
+    </article>
   );
 }

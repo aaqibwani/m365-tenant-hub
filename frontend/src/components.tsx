@@ -17,6 +17,10 @@ export const worst = (kpis: Kpi[]): Status =>
     (status) => kpis.some((kpi) => kpi.status === status),
   ) ?? 'in';
 
+export function kpiAnchorId(label: string) {
+  return `kpi-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`;
+}
+
 export function StatusChip({ status, s, children }: {
   status?: Status;
   s?: Status;
@@ -97,14 +101,81 @@ export function StatePanel({
   );
 }
 
+export const KPI_TONE: Record<Status, string> = {
+  cr: 'tone-danger',
+  wn: 'tone-warning',
+  ok: 'tone-success',
+  in: 'tone-info',
+};
+
+export function StatCard({
+  label,
+  value,
+  hint,
+  tone = 'tone-primary',
+  icon,
+  onClick,
+  active = false,
+}: {
+  label: string;
+  value: string | number;
+  hint: string;
+  tone?: string;
+  icon: ReactNode;
+  onClick?: () => void;
+  active?: boolean;
+}) {
+  const classes = [
+    'card',
+    'stat-card',
+    tone,
+    onClick ? 'stat-card-action' : '',
+    active ? 'stat-card-active' : '',
+  ].filter(Boolean).join(' ');
+
+  const content = (
+    <>
+      <div className="stat-icon" aria-hidden>
+        {icon}
+      </div>
+      <div className="stat-body">
+        <span className="stat-label">{label}</span>
+        <strong className="stat-value">{value}</strong>
+        <span className="stat-hint">{hint}</span>
+      </div>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={classes}
+        onClick={onClick}
+        aria-pressed={active}
+        aria-label={`${label}: ${value}. ${hint}`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <article className={classes}>{content}</article>;
+}
+
 export function KpiCard({ k }: { k: Kpi }) {
   return (
-    <article className="card kpi-card">
+    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`}>
       <div className="kpi-heading">
         <span className="caption">{k.label}</span>
         <StatusChip status={k.status}>{k.statusText}</StatusChip>
       </div>
       <strong className="kpi-value">{k.value}</strong>
+      {k.trend && k.trendDetail && (
+        <p className={`kpi-trend trend-${k.trend}`} title={k.trendDetail}>
+          {k.trend === 'up' ? '↑' : k.trend === 'down' ? '↓' : '→'} {k.trendDetail}
+        </p>
+      )}
       <p className="kpi-hint">{k.hint}</p>
     </article>
   );
@@ -195,8 +266,13 @@ export function Header({
   return (
     <div className="page-header">
       <div>
-        <h1>{title}</h1>
-        <p>{desc}</p>
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          <span>M365 Tenant Hub</span>
+          <span className="breadcrumb-sep">/</span>
+          <span className="breadcrumb-current">{title}</span>
+        </nav>
+        <h1 className="page-title">{title}</h1>
+        <p className="page-lead">{desc}</p>
       </div>
 
       <div className="page-tools">

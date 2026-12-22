@@ -23,7 +23,7 @@ export async function migrate() {
 }
 
 // Snapshot queries run in a transaction that sets the tenant, which the row-level security policy reads.
-async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+export async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
   try {
     await c.query('begin');
@@ -48,18 +48,49 @@ export const saveSnapshot = (tid: string, s: ServiceSnapshot) =>
 
 export const latest = (tid: string, service: ServiceKey) =>
   withTenant(tid, async (c) => {
-    const r = await c.query('select payload from snapshots where service = $1 order by collected_at desc limit 1', [service]);
+    const r = await c.query('select payload from snapshots where tenant_id = $1 and service = $2 order by collected_at desc limit 1', [tid, service]);
     return r.rows[0]?.payload as ServiceSnapshot | undefined;
   });
 
 export const latestAll = (tid: string) =>
   withTenant(tid, async (c) => {
-    const r = await c.query('select distinct on (service) payload from snapshots order by service, collected_at desc');
+    const r = await c.query('select distinct on (service) payload from snapshots where tenant_id = $1 order by service, collected_at desc', [tid]);
     return r.rows.map((row) => row.payload as ServiceSnapshot);
   });
 
+/** Closest snapshot at least `daysAgo` days before now (for week-over-week trends). */
+export const snapshotNearDate = (tid: string, service: ServiceKey, daysAgo: number) =>
+  withTenant(tid, async (c) => {
+    const r = await c.query(
+      `select payload from snapshots
+       where tenant_id = $3 and service = $1 and collected_at <= now() - make_interval(days => $2::int)
+       order by collected_at desc limit 1`,
+      [service, daysAgo, tid],
+    );
+    return r.rows[0]?.payload as ServiceSnapshot | undefined;
+  });
+
+export const saveMaesterRun = (tid: string, payload: unknown, collectedAt: string) =>
+  withTenant(tid, (c) =>
+    c.query('insert into maester_runs (tenant_id, collected_at, payload) values ($1, $2, $3)', [
+      tid,
+      collectedAt,
+      payload,
+    ]),
+  );
+
+export const latestMaester = (tid: string) =>
+  withTenant(tid, async (c) => {
+    const r = await c.query('select collected_at, payload from maester_runs where tenant_id = $1 order by collected_at desc limit 1', [tid]);
+    return r.rows[0] as { collected_at: string; payload: unknown } | undefined;
+  });
+
 export const prune = (tid: string) =>
-  withTenant(tid, (c) => c.query('delete from snapshots where collected_at < now() - make_interval(days => $1::int)', [cfg.RETENTION_DAYS]));
+  withTenant(tid, async (c) => {
+    await c.query('delete from snapshots where tenant_id = $1 and collected_at < now() - make_interval(days => $2::int)', [tid, cfg.RETENTION_DAYS]);
+    await c.query(`delete from insight_history where tenant_id = $1 and observed_at < now() -
+      make_interval(days => least($2::int, case when kind = 'blocks' then 1 else 30 end))`, [tid, cfg.RETENTION_DAYS]);
+  });
 
 // Records a tenant the first time one of its users calls the API and returns its status.
 export async function touchTenant(tid: string): Promise<TenantStatus> {

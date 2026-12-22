@@ -1,11 +1,17 @@
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { jwtVerify, SignJWT } from 'jose';
-import { SERVICES, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
-import { authenticate, type User } from './auth';
-import { cfg } from './config';
+import { SERVICES, type OverviewPayload, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
+import { authenticate, canTrace, type User } from './auth';
+import { cfg, enabled } from './config';
+import { graphFor } from './graph';
+import { deliveryInput, lookupDelivery } from './insights/delivery';
+import { present } from './insights/evidence';
 import { collectAndStore, collectTenant, inflight, refreshWait, startScheduler } from './scheduler';
-import { latest, latestAll, migrate, pool, registerTenant, touchTenant } from './store';
+import { correlateInsights } from './insights/correlate';
+import { summarizeMaester } from './insights/maester';
+import { lookupUser } from './insights/userLookup';
+import { latest, latestAll, latestMaester, migrate, pool, registerTenant, saveMaesterRun, touchTenant } from './store';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -79,7 +85,7 @@ app.get('/api/onboarding', async (req) => ({
 
 // Stored snapshot, or an empty placeholder while the first collection runs.
 const view = (tid: string, service: ServiceKey, snap?: ServiceSnapshot): ServiceSnapshot => ({
-  ...(snap ?? { service, collectedAt: '', kpis: [], tables: [] }),
+  ...(snap ? present(snap, tid) : { service, collectedAt: '', kpis: [], tables: [] }),
   pending: !snap || inflight.has(`${tid}:${service}`),
 });
 
@@ -90,7 +96,47 @@ app.get('/api/overview', async (req) => {
   const stored = new Map((await latestAll(tid)).map((s) => [s.service, s]));
   const missing = SERVICES.map((s) => s.key).filter((k) => !stored.has(k));
   if (missing.length) void collectTenant(tid, missing);
-  return SERVICES.map((s) => view(tid, s.key, stored.get(s.key)));
+  const services = SERVICES.map((s) => view(tid, s.key, stored.get(s.key)));
+  const maesterRow = await latestMaester(tid);
+  const maester = maesterRow
+    ? summarizeMaester(maesterRow.payload, new Date(maesterRow.collected_at).toISOString())
+    : undefined;
+  const payload: OverviewPayload = {
+    services,
+    insights: correlateInsights(services),
+    maester,
+  };
+  return payload;
+});
+
+app.post('/api/maester', async (req, reply) => {
+  const { tid } = req.user;
+  const body = req.body;
+  if (!body || typeof body !== 'object') return reply.code(400).send({ error: 'JSON body required (Maester TestResults.json)' });
+  const collectedAt = new Date().toISOString();
+  await saveMaesterRun(tid, body, collectedAt);
+  const summary = summarizeMaester(body, collectedAt);
+  return { ok: true, summary };
+});
+
+app.post('/api/delivery', { bodyLimit: 2048 }, async (req, reply) => {
+  reply.header('Cache-Control', 'private, no-store');
+  if (!canTrace(req.user)) return reply.code(403).send({ error: 'Delivery lookup is not authorized.' });
+  const parsed = deliveryInput.safeParse(req.body);
+  if (!parsed.success) {
+    return reply.code(400).send({ error: 'Use an exact Internet Message-ID, recipient and up to 24 hours within the past 90 days.' });
+  }
+  const { tid } = req.user;
+  const wait = refreshWait(`${tid}:delivery`);
+  if (wait) return reply.header('Retry-After', String(wait)).code(429).send({ error: `Retry lookup in ${wait}s.` });
+  return lookupDelivery(graphFor(tid), parsed.data, enabled(tid, 'defenderDelivery'));
+});
+
+app.get<{ Params: { upn: string } }>('/api/users/:upn', async (req, reply) => {
+  const upn = decodeURIComponent(req.params.upn).trim();
+  if (!upn || upn.length > 320) return reply.code(400).send({ error: 'Invalid user principal name' });
+  const snapshots = await latestAll(req.user.tid);
+  return { upn, hits: lookupUser(upn, snapshots) };
 });
 
 app.get<{ Params: { key: ServiceKey } }>('/api/services/:key', async (req, reply) => {
@@ -99,7 +145,7 @@ app.get<{ Params: { key: ServiceKey } }>('/api/services/:key', async (req, reply
   if (!SERVICES.some((s) => s.key === key)) return reply.code(404).send({ error: 'Unknown service' });
   const snap = await latest(tid, key);
   if (!snap) void collectAndStore(tid, key);
-  return view(tid, key, snap);
+  return { ...view(tid, key, snap), deliveryLookup: key === 'exchange' && canTrace(req.user) };
 });
 
 app.post('/api/refresh', async (req, reply) => {

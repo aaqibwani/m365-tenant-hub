@@ -3,17 +3,23 @@
 //   npm run probe -w backend -- <tenant-id>
 import { collectors } from '../src/collectors';
 import { graphFor, type Trace } from '../src/graph';
+import { cfg } from '../src/config';
+import { z } from 'zod';
 
 const tid = process.argv[2];
-if (!tid) {
+if (!tid || !z.string().uuid().safeParse(tid).success) {
   console.error('Usage: npm run probe -w backend -- <tenant-id>');
+  process.exit(2);
+}
+if (cfg.GRAPH_INSIGHTS[tid.toLowerCase()]?.length) {
+  console.error('Set GRAPH_INSIGHTS={} for this probe process to avoid writing operational history.');
   process.exit(2);
 }
 
 // Fields the collectors read from each usage report.
 const EXPECT: Record<string, string[]> = {
-  getMailboxUsageDetail: ['userPrincipalName', 'storageUsedInBytes', 'prohibitSendReceiveQuotaInBytes', 'lastActivityDate', 'isDeleted'],
-  getSharePointSiteUsageDetail: ['siteUrl', 'ownerPrincipalName', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
+  getMailboxUsageDetail: ['reportRefreshDate', 'userPrincipalName', 'createdDate', 'storageUsedInBytes', 'issueWarningQuotaInBytes', 'prohibitSendQuotaInBytes', 'prohibitSendReceiveQuotaInBytes', 'lastActivityDate', 'isDeleted'],
+  getSharePointSiteUsageDetail: ['reportRefreshDate', 'siteId', 'siteUrl', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
   getOneDriveUsageAccountDetail: ['ownerPrincipalName', 'storageUsedInBytes', 'storageAllocatedInBytes', 'lastActivityDate', 'isDeleted'],
   getTeamsTeamActivityDetail: ['teamId', 'teamName', 'teamType', 'lastActivityDate', 'guests', 'activeUsers'],
 };

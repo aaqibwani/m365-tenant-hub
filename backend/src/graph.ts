@@ -27,6 +27,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 
 const REPORT_HEADERS: Record<string, string> = {
+  'Report Refresh Date': 'reportRefreshDate',
+  'Site Id': 'siteId',
+  'Site ID': 'siteId',
+  'Created Date': 'createdDate',
+  'Issue Warning Quota (Byte)': 'issueWarningQuotaInBytes',
+  'Prohibit Send Quota (Byte)': 'prohibitSendQuotaInBytes',
   'User Principal Name': 'userPrincipalName',
   'Owner Principal Name': 'ownerPrincipalName',
   'Site URL': 'siteUrl',
@@ -70,21 +76,25 @@ export function parseReportCsv(input: string): any[] {
       field += c;
     }
   }
+  if (quoted) throw new Error('Incomplete Graph report');
   if (field !== '' || row.length) {
     row.push(field);
     if (row.some((v) => v !== '')) records.push(row);
   }
 
   if (records.length < 2) return [];
-  const headers = records[0].map((h) => REPORT_HEADERS[h.trim()] ?? h.trim());
+  const headers = records[0].map((h) => Object.hasOwn(REPORT_HEADERS, h.trim()) ? REPORT_HEADERS[h.trim()] : h.trim());
+  if (new Set(headers).size !== headers.length || headers.includes('__proto__')) throw new Error('Invalid Graph report columns');
 
   return records.slice(1).map((values) => {
+    if (values.length !== headers.length) throw new Error('Incomplete Graph report row');
     const item: Record<string, unknown> = {};
     headers.forEach((key, i) => {
       const value = (values[i] ?? '').trim();
       if (value === '') {
         item[key] = null;
       } else if (key === 'isDeleted') {
+        if (!/^(true|false)$/i.test(value)) throw new Error('Invalid Graph deletion flag');
         item[key] = value.toLowerCase() === 'true';
       } else if (/^-?\d+(?:\.\d+)?$/.test(value)) {
         item[key] = Number(value);
@@ -94,6 +104,29 @@ export function parseReportCsv(input: string): any[] {
     });
     return item;
   });
+}
+
+const root = 'https://graph.microsoft.com/';
+
+export async function graphPages<T>(path: string, load: (path: string) => Promise<unknown>): Promise<T[]> {
+  const prefix = path.startsWith(`${root}beta/`) ? `${root}beta/` : `${root}v1.0/`;
+  const collection = new URL(path.startsWith('/') ? prefix + path.slice(1) : path).pathname;
+  const seen = new Set<string>();
+  const out: T[] = [];
+  let next = path;
+  for (;;) {
+    if (seen.has(next) || seen.size >= 200) throw new Error('Incomplete Graph pagination');
+    seen.add(next);
+    const page = await load(next) as { value?: T[]; '@odata.nextLink'?: unknown } | null;
+    if (!Array.isArray(page?.value)) throw new Error('Incomplete Graph response');
+    out.push(...page.value);
+    const link = page['@odata.nextLink'];
+    if (link === undefined || link === null) return out;
+    if (typeof link !== 'string' || !link.startsWith(prefix) || new URL(link).pathname !== collection) {
+      throw new Error('Invalid Graph continuation');
+    }
+    next = link;
+  }
 }
 
 export function graphFor(tid: string, trace?: (t: Trace) => void) {
@@ -118,7 +151,8 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       }
       diagnosedTenants.add(tid);
     }
-    const url = path.startsWith('http') ? path : `https://graph.microsoft.com/v1.0${path}`;
+    const url = path.startsWith('/') ? `${root}v1.0${path}` : path;
+    if (!url.startsWith(root)) throw new Error('Invalid Graph endpoint');
     const res = await fetch(url, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
@@ -126,12 +160,14 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       signal: AbortSignal.timeout(30_000),
     });
     if ((res.status === 429 || res.status === 503) && attempt < 3) {
-      await sleep(Number(res.headers.get('retry-after') ?? 2 ** attempt) * 1000);
+      const delay = Number(res.headers.get('retry-after') ?? 2 ** attempt);
+      if (!Number.isFinite(delay) || delay < 0 || delay > 60) throw new Error('Graph retry deferred');
+      await sleep(delay * 1000);
       return request(path, headers, attempt + 1, body);
     }
     if (!res.ok) {
-      const error = `Graph ${res.status} for ${path.split('?')[0]}: ${(await res.text()).slice(0, 160)}`;
-      trace?.({ path, error });
+      const error = `Graph ${res.status}`;
+      trace?.({ path: path.split('?')[0], error });
       throw new Error(error);
     }
     return res;
@@ -154,19 +190,19 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       return out;
     },
     async list<T = any>(path: string) {
-      const out: T[] = [];
-      let next: string | undefined = path;
-      for (let pages = 0; next && pages < 200; pages++) {
-        const page = await call(next);
-        out.push(...page.value);
-        next = page['@odata.nextLink'];
-      }
+      const out = await graphPages<T>(path, call);
       trace?.({ path, count: out.length, keys: out[0] ? Object.keys(out[0] as object) : [] });
       return out;
     },
+    async hunt<T>(query: string): Promise<T[]> {
+      const result = await call('/security/runHuntingQuery', {}, 0, { Query: query });
+      if (!Array.isArray(result?.results) || result['@odata.nextLink']) throw new Error('Incomplete Defender response');
+      return result.results as T[];
+    },
     async count(path: string) {
       const page = await call(`${path}${path.includes('?') ? '&' : '?'}$count=true&$top=1`, { ConsistencyLevel: 'eventual' });
-      const n = Number(page['@odata.count'] ?? 0);
+      const n = page['@odata.count'];
+      if (!Number.isSafeInteger(n) || n < 0) throw new Error('Graph count unavailable');
       trace?.({ path, count: n });
       return n;
     },

@@ -4,7 +4,11 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { msal } from './msal';
+import { readStoredColorMode, ThemeProvider } from './theme';
 import './styles.css';
+
+document.documentElement.setAttribute('data-theme', 'fleetora');
+document.documentElement.setAttribute('data-color-mode', readStoredColorMode());
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } });
 
@@ -13,7 +17,9 @@ msal.initialize().then(() => {
     <MsalProvider instance={msal}>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <ThemeProvider>
+            <App />
+          </ThemeProvider>
         </BrowserRouter>
       </QueryClientProvider>
     </MsalProvider>,

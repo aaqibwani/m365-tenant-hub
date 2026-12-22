@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { dashboardClient, getConsentInfo } from '../data/client';
+import { DeliveryLookup } from '../components/DeliveryLookup';
+import { GraphEvidence } from '../components/GraphEvidence';
 import {
   Header, KpiCard, Table, StatePanel, Pill, worst,
 } from '../components';
@@ -17,7 +19,7 @@ export default function ServicePage() {
     queryFn: () => dashboardClient.getService(svc!.key),
     enabled: !!svc,
     refetchInterval: (query) =>
-      query.state.data?.pending ? 4000 : false,
+      query.state.data?.pending ? 4000 : query.state.data?.findings?.length ? 60_000 : false,
   });
 
   const me = useQuery({
@@ -131,6 +133,9 @@ export default function ServicePage() {
       )}
 
       {waiting && <StatePanel state="loading" />}
+
+      {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
+      {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
 
       {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
         <>

@@ -1,6 +1,7 @@
 import { SERVICES, type ServiceKey } from '@hub/shared';
 import { collect } from './collectors';
 import { cfg } from './config';
+import { applyTrends } from './insights/trends';
 import { activeTenants, pool, prune, saveSnapshot } from './store';
 
 export const inflight = new Set<string>();
@@ -19,7 +20,8 @@ export async function collectAndStore(tid: string, service: ServiceKey) {
   if (inflight.has(key)) return;
   inflight.add(key);
   try {
-    const snap = await collect(tid, service);
+    let snap = await collect(tid, service);
+    snap = await applyTrends(tid, snap);
     await saveSnapshot(tid, snap);
   } catch (e) {
     console.error(`storing ${key} failed`, e);

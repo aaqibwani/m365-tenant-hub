@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
+const feature = z.enum(['I14', 'I06', 'I02', 'I07', 'I26', 'I15', 'intuneAudit', 'defenderDelivery']);
+const validatedFeatures = z.string().default('{}').transform((value, ctx) => {
+  try {
+    return z.record(z.string().uuid().toLowerCase(), z.array(feature)).parse(JSON.parse(value || '{}'));
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'Expected a JSON map of tenant UUIDs to validated Graph feature IDs' });
+    return z.NEVER;
+  }
+});
+
 export const cfg = z
   .object({
     PORT: z.coerce.number().default(3001),
@@ -17,7 +27,8 @@ export const cfg = z
     STATE_SECRET: z.string().min(16).default(() => randomUUID()),
     ALLOWED_TENANTS: z.string().default('').transform((s) => s.split(',').map((t) => t.trim()).filter(Boolean)),
     REQUIRED_ROLE: z.string().default('Hub.Reader'),
-    COLLECT_MINUTES: z.coerce.number().default(30),
+    GRAPH_INSIGHTS: validatedFeatures,
+    COLLECT_MINUTES: z.coerce.number().positive().default(30),
     REFRESH_COOLDOWN_SECONDS: z.coerce.number().default(60),
     RETENTION_DAYS: z.coerce.number().default(90),
     EXO_PFX_PATH: z.string().optional(),
@@ -25,3 +36,6 @@ export const cfg = z
     SPO_ADMIN_API: z.string().default('false').transform((v) => v === 'true'),
   })
   .parse(process.env);
+
+export const enabled = (tid: string, id: z.infer<typeof feature>) =>
+  cfg.GRAPH_INSIGHTS[tid.toLowerCase()]?.includes(id) ?? false;

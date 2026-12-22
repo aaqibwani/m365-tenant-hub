@@ -1,4 +1,7 @@
 import type { Status } from '@hub/shared';
+import { capacity } from '../insights/capacity';
+import { measure, unavailable } from '../insights/evidence';
+import { siteOwners } from '../insights/siteOwners';
 import { spoAdmin } from '../spo';
 import { domainAuth } from './exchangeAuth';
 import { exchangeRisk } from './exchangeRisk';
@@ -9,53 +12,60 @@ interface Row {
   used: number;
   quota: number;
   last?: string;
-  ownerless?: boolean;
 }
 
 const total = (rows: Row[]) => rows.reduce((sum, r) => sum + r.used, 0);
 
 // Graph usage reports share one shape, so one factory covers mailboxes, sites and OneDrive accounts.
 const usage =
-  (report: string, map: (x: any) => Row, noun: string, idleDays: number): Collector =>
-  async (g) => {
-    const rows = (await g.report(`/reports/${report}(period='D30')?$format=text/csv`))
+  (report: string, map: (x: any) => Row, noun: string, idleDays: number, service?: 'exchange' | 'sharepoint'): Collector =>
+  async (g, tid) => {
+    const source = await safe(() => g.report(`/reports/${report}(period='D30')?$format=text/csv`));
+    const id = service === 'exchange' ? 'I14' : 'I06';
+    const findings = service ? await measure(tid, id, async () => source?.length
+      ? capacity(tid, service, source)
+      : unavailable(id, 'Verify Reports.Read.All and the report refresh.')) : [];
+    if (!source?.length || findings[0]?.evidence.state === 'delayed') {
+      return { findings, kpis: [na(`${noun} usage`, 'No current report rows. Verify Reports.Read.All and report availability.')], tables: [] };
+    }
+    const rows = source
       .filter((x) => !x.isDeleted)
       .map(map);
-    const near = rows
+    const measured = rows.filter((r) => Number.isFinite(r.used) && r.used >= 0 && Number.isFinite(r.quota) && r.quota > 0);
+    const near = measured
       .map((r) => ({ ...r, p: pct(r.used, r.quota) }))
-      .filter((r) => r.p >= 90)
+      .filter((r) => r.used >= 0.9 * r.quota)
       .sort((a, b) => b.p - a.p);
     const idle = rows.filter((r) => daysSince(r.last) > idleDays);
-    const orphans = rows.filter((r) => r.ownerless);
-    const tracksOwners = rows.some((r) => r.ownerless !== undefined);
     const lower = noun.toLowerCase();
+    const limit = service === 'sharepoint' ? 'reported allocation' : 'quota';
+    const label = `${noun} at 90% of ${limit} or more`;
     return {
+      findings,
       kpis: [
-        kpi(`${noun} at 90% of quota or more`, near.length, level(near.length), `${near.filter((r) => r.p >= 100).length} full`, 'A full quota blocks new content or mail'),
+        !measured.length ? na(label, 'No usable storage measurements and positive limits.')
+          : kpi(label, near.length, level(near.length), `${near.filter((r) => r.used >= r.quota).length} at limit`,
+            `Measured ${measured.length}/${rows.length}. ` + (service === 'sharepoint'
+              ? 'Enforcement and tenant headroom are unknown.' : 'A full quota blocks new content or mail')),
         kpi(`Inactive ${lower}, ${idleDays} days`, idle.length, 'in', 'Reclaim', `${size(total(idle))} held`),
         kpi('Total storage used', size(total(rows)), 'in', 'Info', `Across ${rows.length} ${lower}`),
-        ...(tracksOwners
-          ? [kpi(`${noun} without an owner`, orphans.length, level(orphans.length), 'Review', 'No owner to approve access or renewals')]
-          : []),
       ],
       tables: [
         {
-          title: `${noun} nearest quota`,
-          columns: ['Owner', 'Usage', 'Used'],
+          title: `${noun} nearest ${limit}`,
+          columns: [service === 'sharepoint' ? 'Site' : 'Owner', 'Usage', 'Used'],
           rows: near.slice(0, 8).map((r) => [r.owner, `${r.p}%`, size(r.used)]),
         },
-        ...(tracksOwners
-          ? [{ title: `${noun} without an owner`, columns: ['Site', 'Last active'], rows: orphans.slice(0, 8).map((r) => [r.owner, r.last || 'No activity']) }]
-          : []),
       ],
     };
   };
 
 const sites = usage(
   'getSharePointSiteUsageDetail',
-  (x) => ({ owner: x.siteUrl, used: x.storageUsedInBytes, quota: x.storageAllocatedInBytes, last: x.lastActivityDate, ownerless: !x.ownerPrincipalName }),
+  (x) => ({ owner: x.siteUrl || 'Unavailable', used: x.storageUsedInBytes, quota: x.storageAllocatedInBytes, last: x.lastActivityDate }),
   'Sites',
   180,
+  'sharepoint',
 );
 
 export const onedrive = usage(
@@ -67,9 +77,10 @@ export const onedrive = usage(
 
 const mailboxes = usage(
   'getMailboxUsageDetail',
-  (x) => ({ owner: x.userPrincipalName, used: x.storageUsedInBytes, quota: x.prohibitSendReceiveQuotaInBytes, last: x.lastActivityDate }),
+  (x) => ({ owner: x.userPrincipalName || 'Unavailable', used: x.storageUsedInBytes, quota: x.prohibitSendReceiveQuotaInBytes, last: x.lastActivityDate }),
   'Mailboxes',
   90,
+  'exchange',
 );
 
 const SHARING: Record<string, [string, Status, string]> = {
@@ -82,9 +93,10 @@ const SHARING: Record<string, [string, Status, string]> = {
 // The tenant sharing level comes from Graph. The storage quota needs the SharePoint admin REST API, which is opt-in.
 export const sharepoint: Collector = async (g, tid) => {
   const out = await sites(g, tid);
-  const [settings, quota] = await Promise.all([
+  const [settings, quota, ownership] = await Promise.all([
     safe(() => g.get<any>('/admin/sharepoint/settings')),
     safe(() => spoAdmin<any>(g, tid, '/_api/StorageQuotas()?api-version=1.3.2')),
+    measure(tid, 'I26', () => siteOwners(g)),
   ]);
   const sharing = SHARING[String(settings?.sharingCapability)];
   const q = Array.isArray(quota?.value) ? quota.value[0] : quota;
@@ -93,6 +105,7 @@ export const sharepoint: Collector = async (g, tid) => {
   const p = pct(used, cap);
   return {
     ...out,
+    findings: [...(out.findings ?? []), ...ownership],
     kpis: [
       ...out.kpis,
       sharing
@@ -141,7 +154,7 @@ export const exchange: Collector = async (g, tid) => {
 
   if (!worker) {
     kpis.push(na('Forwarding and mail flow rules', risk === 'failed' ? 'The Exchange worker failed; see the server log' : 'Enable the Exchange PowerShell worker (see README)'));
-    return { kpis, tables };
+    return { kpis, tables, findings: out.findings };
   }
 
   kpis.push(
@@ -170,5 +183,5 @@ export const exchange: Collector = async (g, tid) => {
   if (worker.connectors?.length) {
     tables.push({ title: 'Inbound connectors to review', columns: ['Connector', 'Type'], rows: worker.connectors.map((c) => [c.name, c.type]) });
   }
-  return { kpis, tables };
+  return { kpis, tables, findings: out.findings };
 };

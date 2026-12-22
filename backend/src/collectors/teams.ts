@@ -35,6 +35,14 @@ export const teams: Collector = async (g) => {
     ],
     tables: [
       {
+        title: 'Teams with the most guests',
+        columns: ['Team', 'Guests', 'Last active'],
+        rows: [...withGuests]
+          .sort((a, b) => Number(b.guests) - Number(a.guests))
+          .slice(0, 8)
+          .map((t) => [t.teamName, String(t.guests ?? 0), t.lastActivityDate || 'No activity']),
+      },
+      {
         title: 'Teams without an owner',
         columns: ['Team', 'Active users', 'Last active'],
         rows: orphans.slice(0, 8).map((t) => [t.teamName, String(t.activeUsers ?? 0), t.lastActivityDate || 'No activity']),

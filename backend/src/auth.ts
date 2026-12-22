@@ -1,11 +1,15 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { cfg } from './config';
+import { cfg, enabled } from './config';
 
 export interface User {
   tid: string;
   name: string;
   hasRole: boolean;
+  hasTraceRole?: boolean;
 }
+
+export const canTrace = (user: User) =>
+  user.hasRole && user.hasTraceRole === true && enabled(user.tid, 'I15');
 
 const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -36,11 +40,14 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   }
   if (cfg.ALLOWED_TENANTS.length && !cfg.ALLOWED_TENANTS.includes(tid)) throw fail(403, 'Tenant is not onboarded');
 
-  const roles = (payload.roles as string[] | undefined) ?? [];
+  const roles = Array.isArray(payload.roles) ? payload.roles : [];
   const hasRole = !cfg.REQUIRED_ROLE || roles.includes(cfg.REQUIRED_ROLE);
   if (requireRole && !hasRole) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
 
-  return { tid, name: String(payload.preferred_username ?? payload.name ?? ''), hasRole };
+  return {
+    tid, name: String(payload.preferred_username ?? payload.name ?? ''), hasRole,
+    ...(roles.includes('Hub.TraceReader') && roles.includes('Hub.Reader') ? { hasTraceRole: true } : {}),
+  };
 };
 
 export const authenticate = makeAuthenticator(jwks);

@@ -1,17 +1,30 @@
 import { daysLeft, kpi, level, na, safe, type Collector } from './kit';
+import { entraCaPosture, entraSignInAggregates } from './entraExtended';
+import { enabled } from '../config';
+import { compliance } from '../insights/compliance';
+import { measure } from '../insights/evidence';
+import { signInClusters } from '../insights/signins';
 
-export const entra: Collector = async (g) => {
-  const [risky, noMfa, apps] = await Promise.all([
+export const entra: Collector = async (g, tid) => {
+  const [risky, noMfa, apps, signIns, ca, findings] = await Promise.all([
     safe(() => g.count("/identityProtection/riskyUsers?$filter=riskLevel eq 'high' and riskState eq 'atRisk'")),
     safe(() => g.list<any>('/reports/authenticationMethods/userRegistrationDetails?$filter=isMfaRegistered eq false')),
     safe(() => g.list<any>('/applications?$select=displayName,passwordCredentials,keyCredentials&$top=999')),
+    enabled(tid, 'I02') ? { kpis: [], tables: [] } : entraSignInAggregates(g, tid),
+    entraCaPosture(g, tid),
+    measure(tid, 'I02', () => signInClusters(g, tid)),
   ]);
   const creds = (apps ?? []).flatMap((a) => [
     ...a.passwordCredentials.map((c: any) => ({ app: a.displayName, type: 'Secret', left: daysLeft(c.endDateTime) })),
     ...a.keyCredentials.map((c: any) => ({ app: a.displayName, type: 'Certificate', left: daysLeft(c.endDateTime) })),
   ]);
   const expiring = creds.filter((c) => c.left <= 30).sort((a, b) => a.left - b.left);
+  const mfaRows = (noMfa ?? [])
+    .sort((a, b) => Number(b.isAdmin) - Number(a.isAdmin))
+    .slice(0, 8)
+    .map((u) => [String(u.userPrincipalName ?? u.userDisplayName), u.isAdmin ? 'Yes' : 'No']);
   return {
+    findings,
     kpis: [
       risky === null
         ? na('High-risk users', 'Needs Entra ID P2 and IdentityRiskyUser.Read.All')
@@ -22,9 +35,14 @@ export const entra: Collector = async (g) => {
       apps === null
         ? na('App credentials expiring in 30 days', 'Needs Application.Read.All')
         : kpi('App credentials expiring in 30 days', expiring.length, level(expiring.length), 'Review', 'Secrets and certificates, including expired ones'),
+      ...signIns.kpis,
+      ...ca.kpis,
     ],
     tables: [
+      { title: 'Users without MFA (admins first)', columns: ['User', 'Admin'], rows: mfaRows },
       { title: 'Apps with expiring credentials', columns: ['App', 'Type', 'Days left'], rows: expiring.slice(0, 8).map((c) => [c.app, c.type, String(c.left)]) },
+      ...signIns.tables,
+      ...ca.tables,
     ],
   };
 };
@@ -34,10 +52,12 @@ export const licensing: Collector = async (g) => {
     .map((s) => ({ name: String(s.skuPartNumber), total: Number(s.prepaidUnits.enabled), used: Number(s.consumedUnits) }))
     .filter((s) => s.total > 0 && s.total < 1_000_000);
   const low = skus.filter((s) => (s.total - s.used) / s.total < 0.05);
-  const free = skus.reduce((sum, s) => sum + s.total - s.used, 0);
+  const over = skus.filter((s) => s.used > s.total);
+  const free = skus.reduce((sum, s) => sum + Math.max(0, s.total - s.used), 0);
   return {
     kpis: [
       kpi('SKUs nearly out of seats', low.length, level(low.length), 'Low', 'Fewer than 5% of seats available'),
+      kpi('Over-assigned SKUs', over.length, level(over.length, 'cr'), over.length ? 'Fix' : 'Healthy', 'Consumed units exceed enabled seats—onboarding and license errors'),
       kpi('Unassigned seats', free, 'in', 'Info', `Across ${skus.length} SKUs`),
     ],
     tables: [
@@ -46,15 +66,27 @@ export const licensing: Collector = async (g) => {
   };
 };
 
+const WORKLOAD_MAP: Record<string, string> = {
+  exchange: 'exchange',
+  microsoftteams: 'teams',
+  sharepoint: 'sharepoint',
+  onedrive: 'onedrive',
+  identity: 'entra',
+};
+
 export const health: Collector = async (g) => {
   const issues = await g.list<any>('/admin/serviceAnnouncement/issues?$filter=isResolved eq false');
   const messages = await safe(() => g.list<any>('/admin/serviceAnnouncement/messages?$top=100'));
   const incidents = issues.filter((i) => i.classification === 'incident').length;
   const advisories = issues.length - incidents;
+  const affectedWorkloads = new Set(
+    issues.map((i) => WORKLOAD_MAP[String(i.service ?? '').replace(/\s/g, '').toLowerCase()] ?? String(i.service)),
+  );
   const needAction = (messages ?? []).filter((m) => m.actionRequiredByDateTime && Date.parse(m.actionRequiredByDateTime) > Date.now()).length;
   return {
     kpis: [
       kpi('Active incidents', incidents, level(incidents, 'cr'), incidents ? 'Action needed' : 'Healthy', 'Tenant-impacting service incidents'),
+      kpi('Workloads with open issues', affectedWorkloads.size, level(affectedWorkloads.size), 'Cross-check Overview', 'Maps to hub service cards when Microsoft names match'),
       kpi('Active advisories', advisories, level(advisories), 'Review', 'Degradations that may affect users'),
       messages === null
         ? na('Message center changes needing action', 'Needs ServiceMessage.Read.All')
@@ -66,41 +98,94 @@ export const health: Collector = async (g) => {
   };
 };
 
+const MAIL_ALERT_SOURCES = new Set([
+  'microsoftDefenderForOffice365',
+  'microsoftDefenderForCloud',
+  'microsoftThreatExperts',
+]);
+
 export const defender: Collector = async (g) => {
-  const open = await g.list<any>("/security/incidents?$filter=status eq 'active'&$top=50");
+  const [open, alertsPage] = await Promise.all([
+    g.list<any>("/security/incidents?$filter=status eq 'active'&$top=50"),
+    safe(() =>
+      g.get<{ value: any[] }>(
+        "/security/alerts_v2?$filter=status eq 'new' or status eq 'inProgress'&$orderby=createdDateTime desc&$top=100",
+      ),
+    ),
+  ]);
   const high = open.filter((i) => i.severity === 'high');
   const rank = (s: string) => ['high', 'medium', 'low', 'informational'].indexOf(s);
+  const alerts = alertsPage?.value ?? [];
+  const mailAlerts = alerts.filter((a) => MAIL_ALERT_SOURCES.has(String(a.serviceSource)));
+  const tables = [
+    {
+      title: 'Open incidents (Defender XDR)',
+      columns: ['Incident', 'Severity', 'Created'],
+      rows: [...open].sort((a, b) => rank(a.severity) - rank(b.severity)).slice(0, 8).map((i) => [i.displayName, i.severity, String(i.createdDateTime).slice(0, 10)]),
+    },
+  ];
+  if (mailAlerts.length) {
+    tables.push({
+      title: 'Open email and collaboration alerts',
+      columns: ['Alert', 'Severity', 'Source'],
+      rows: mailAlerts.slice(0, 8).map((a) => [a.title, a.severity, String(a.serviceSource)]),
+    });
+  }
   return {
     kpis: [
       kpi('Open incidents', open.length, high.length ? 'cr' : level(open.length), high.length ? `${high.length} high` : 'Review', 'Active incidents across Defender XDR'),
       kpi('High-severity incidents', high.length, level(high.length, 'cr'), 'Investigate', 'Triage these first'),
+      alertsPage === null
+        ? na('Open M365 security alerts', 'Needs SecurityAlert.Read.All')
+        : kpi('Open email-related alerts', mailAlerts.length, level(mailAlerts.length), 'Review', 'Filtered from alerts_v2 by Office 365 sources (ORCA-style mail threats)'),
     ],
-    tables: [
-      {
-        title: 'Open incidents',
-        columns: ['Incident', 'Severity', 'Created'],
-        rows: [...open].sort((a, b) => rank(a.severity) - rank(b.severity)).slice(0, 8).map((i) => [i.displayName, i.severity, String(i.createdDateTime).slice(0, 10)]),
-      },
-    ],
+    tables,
   };
 };
 
-export const intune: Collector = async (g) => {
-  const [bad, all, apns] = await Promise.all([
+export const intune: Collector = async (g, tid) => {
+  const [bad, all, apns, devices, findings] = await Promise.all([
     safe(() => g.count("/deviceManagement/managedDevices?$filter=complianceState eq 'noncompliant'")),
     safe(() => g.count('/deviceManagement/managedDevices')),
     safe(() => g.get<any>('/deviceManagement/applePushNotificationCertificate')),
+    safe(() =>
+      g.list<any>(
+        "/deviceManagement/managedDevices?$filter=complianceState eq 'noncompliant'&$select=deviceName,operatingSystem,complianceState&$top=200",
+      ),
+    ),
+    measure(tid, 'I07', () => compliance(g, tid, enabled(tid, 'intuneAudit'))),
   ]);
   const left = apns ? daysLeft(apns.expirationDateTime) : null;
+  const byOs = new Map<string, number>();
+  for (const d of devices ?? []) {
+    const os = String(d.operatingSystem ?? 'Unknown');
+    byOs.set(os, (byOs.get(os) ?? 0) + 1);
+  }
+  const osRows = [...byOs].sort((a, b) => b[1] - a[1]).slice(0, 6);
   return {
+    findings,
     kpis: [
       bad === null
         ? na('Non-compliant devices', 'Needs DeviceManagementManagedDevices.Read.All and an Intune license')
         : kpi('Non-compliant devices', bad, level(bad), 'Review', `Of ${all ?? '?'} managed devices`),
+      devices === null
+        ? na('Non-compliance by OS', 'Needs DeviceManagementManagedDevices.Read.All')
+        : kpi('Platforms with non-compliance', osRows.length, level(osRows.length), 'Breakdown', 'Help desk: ask which device OS—match Platform column'),
       left === null
         ? na('Apple push certificate', 'Not configured, or DeviceManagementServiceConfig.Read.All is missing')
         : kpi('Apple push certificate expires in', `${left} days`, left < 30 ? 'cr' : left < 60 ? 'wn' : 'ok', left < 60 ? 'Renew soon' : 'Healthy', 'iOS and macOS management stops at expiry'),
     ],
-    tables: [],
+    tables: [
+      {
+        title: 'Non-compliant devices (sample)',
+        columns: ['Device', 'OS'],
+        rows: (devices ?? []).slice(0, 8).map((d) => [String(d.deviceName ?? '—'), String(d.operatingSystem ?? '—')]),
+      },
+      {
+        title: 'Non-compliance by platform',
+        columns: ['Platform', 'Devices'],
+        rows: osRows.map(([os, n]) => [os, String(n)]),
+      },
+    ],
   };
 };
