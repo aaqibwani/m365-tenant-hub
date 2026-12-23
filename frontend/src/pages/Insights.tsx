@@ -1,6 +1,6 @@
 import { SERVICES, type ServiceKey, type Status } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Search } from 'lucide-react';
+import { ArrowLeft, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Header, StatusChip, StatePanel, STATUS_LABEL, kpiAnchorId } from '../components';
@@ -88,7 +88,7 @@ export default function Insights() {
           action: p.action,
           meta: [p.coverage, p.refs.length ? `Refs: ${p.refs.join(', ')}` : ''].filter(Boolean).join(' · '),
           services: [snap.service],
-          path: `/${snap.service}#configuration`,
+          path: `/configuration-checks?service=${snap.service}`,
         });
       }
 
@@ -279,28 +279,18 @@ export default function Insights() {
                         <ServiceLogo service={item.services[0]} size={20} />
                       </Link>
                     )}
-                    <h3 className="insight-card-title">{item.title}</h3>
+                    <h3 className="insight-card-title">
+                      <Link className="insight-card-title-link" to={item.path}>
+                        {item.title}
+                      </Link>
+                    </h3>
                     <span className="audit-service-tag">
                       {item.services.map(serviceLabel).join(', ')}
                     </span>
                     <span className="caption">{item.kind}</span>
-                    <StatusChip s={item.status}>{STATUS_LABEL[item.status]}</StatusChip>
                   </div>
-                  <Link className="text-link insight-card-link" to={item.path}>
-                    Open <ArrowRight size={14} aria-hidden="true" />
-                  </Link>
+                  <StatusChip s={item.status}>{STATUS_LABEL[item.status]}</StatusChip>
                 </div>
-
-                <p className="insight-card-detail">
-                  {item.detail}
-                  {item.action && (
-                    <span className="insight-card-action-inline">
-                      {' '}<strong>Next:</strong> {item.action}
-                    </span>
-                  )}
-                </p>
-
-                {item.meta && <p className="caption insight-card-meta">{item.meta}</p>}
               </article>
             ))}
           </section>

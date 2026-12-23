@@ -8,7 +8,7 @@ import { safeConsentUrl } from '../msal';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { GraphEvidence } from '../components/GraphEvidence';
 import { HealthBoard } from '../components/HealthBoard';
-import { Posture, serviceStatus } from '../components/Posture';
+import { serviceStatus } from '../components/Posture';
 import {
   Header, KpiCard, DataTable, StatePanel, StatusChip,
 } from '../components';
@@ -203,7 +203,6 @@ export default function ServicePage() {
       )}
 
       {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
-      {!q.error && !!snapshot?.posture?.length && <Posture key={svc.key} findings={snapshot.posture} />}
       {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
 
       {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (

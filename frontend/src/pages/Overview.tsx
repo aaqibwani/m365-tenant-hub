@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
-import { PostureSummary, serviceStatus } from '../components/Posture';
+import { serviceStatus } from '../components/Posture';
 import { ServiceLogo } from '../components/ServiceLogo';
 import {
   Header, KPI_TONE, StatusChip, STATUS_LABEL, StatePanel, kpiAnchorId,
@@ -112,7 +112,7 @@ export default function Overview() {
             title: f.title,
             status: f.status,
             hint: f.action,
-            path: `/${snapshot.service}#configuration`,
+            path: `/configuration-checks?service=${snapshot.service}`,
           }));
         return [...kpiItems, ...postureItems];
       })
@@ -166,8 +166,6 @@ export default function Overview() {
           ))}
         </section>
       )}
-
-      {!q.error && <PostureSummary snapshots={snaps} />}
 
       {q.isLoading && (
         <section className="section-block" aria-busy="true" aria-label="Loading services">

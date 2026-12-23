@@ -1,6 +1,6 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
-import { Activity, LayoutDashboard, ScrollText } from 'lucide-react';
+import { Activity, LayoutDashboard, ScrollText, ShieldCheck } from 'lucide-react';
 import { Fragment, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,6 +17,7 @@ const Onboarding = lazy(() => import('./pages/Onboarding'));
 const ServicePage = lazy(() => import('./pages/ServicePage'));
 const Insights = lazy(() => import('./pages/Insights'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
+const ConfigurationChecks = lazy(() => import('./pages/ConfigurationChecks'));
 
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
@@ -177,6 +178,10 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
             <ScrollText aria-hidden="true" />
             <span>Audit log</span>
           </NavLink>
+          <NavLink to="/configuration-checks" className={active}>
+            <ShieldCheck aria-hidden="true" />
+            <span>Configuration checks</span>
+          </NavLink>
 
           {groups.map((group) => (
             <Fragment key={group}>
@@ -217,6 +222,7 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
               <Route path="/" element={<Overview />} />
               <Route path="/insights" element={<Insights />} />
               <Route path="/audit-log" element={<AuditLog />} />
+              <Route path="/configuration-checks" element={<ConfigurationChecks />} />
               <Route path="/:key" element={<ServicePage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>

@@ -111,13 +111,12 @@ export const KPI_TONE: Record<Status, string> = {
 
 export function KpiCard({ k }: { k: Kpi }) {
   return (
-    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`}>
+    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`} title={k.hint || undefined}>
       <div className="kpi-heading">
         <span className="caption">{k.label}</span>
         <StatusChip status={k.status}>{k.statusText}</StatusChip>
       </div>
       <strong className="kpi-value">{k.value}</strong>
-      <p className="kpi-hint">{k.hint}</p>
     </article>
   );
 }

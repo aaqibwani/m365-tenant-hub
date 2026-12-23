@@ -36,7 +36,7 @@ export function GraphEvidence({ snapshots, overview = false }: { snapshots: Serv
             <time dateTime={row.asOf} title={row.asOf}>{age(row.asOf)}</time>
             {' · '}Confidence: {row.confidence} · {row.coverage}
           </p>
-          <p><strong>Next:</strong> {row.action}</p>
+          <p><strong>Action:</strong> {row.action}</p>
         </article>
       ))}
     </section>
