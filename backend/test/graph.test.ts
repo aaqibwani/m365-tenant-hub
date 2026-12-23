@@ -58,6 +58,13 @@ describe('Graph report evidence', () => {
     const next = 'https://graph.microsoft.com/v1.0/groups?$skiptoken=abc';
     const page = (link: string) => ({ value: [1], '@odata.nextLink': link });
     expect(await graphPages(first, async p => p === first ? page(next) : { value: [2] })).toEqual([1, 2]);
+    expect(
+      await graphPages('/sites/getAllSites', async p =>
+        p === '/sites/getAllSites'
+          ? page('https://graph.microsoft.com/v1.0/sites/oneDrive.getAllSites?$skiptoken=abc')
+          : { value: [2] },
+      ),
+    ).toEqual([1, 2]);
     for (const link of [next, '', next.replace('v1.0', 'beta'), next.replace('groups', 'users'), next.replace('.com', '.com.example.org')]) {
       await expect(graphPages(first, async () => page(link))).rejects.toThrow();
     }

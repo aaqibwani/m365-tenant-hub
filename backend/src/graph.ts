@@ -148,10 +148,14 @@ export async function graphPages<T>(path: string, load: (path: string) => Promis
     out.push(...page.value);
     const link = page['@odata.nextLink'];
     if (link === undefined || link === null) return out;
-    if (typeof link !== 'string' || !link.startsWith(root) || new URL(link).pathname !== collection) {
+    const nextPathname = typeof link === 'string' && link.startsWith(root) ? new URL(link).pathname : '';
+    const allowedContinuation =
+      nextPathname === collection ||
+      (collection === '/v1.0/sites/getAllSites' && nextPathname === '/v1.0/sites/oneDrive.getAllSites');
+    if (!allowedContinuation) {
       throw new Error('Invalid Graph continuation');
     }
-    next = link;
+    next = link as string;
   }
 }
 

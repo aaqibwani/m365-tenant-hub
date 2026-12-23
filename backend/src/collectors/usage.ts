@@ -2,7 +2,7 @@ import type { Status } from '@hub/shared';
 import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
-import { mailboxCount, usageInventory } from './inventory';
+import { mailboxCount, REPORT_MAX_AGE_DAYS, sharePointOverview, siteInventory } from './inventory';
 import { daysSince, kpi, level, na, pct, safe, size, type Collector } from './kit';
 
 interface Row {
@@ -17,7 +17,7 @@ const total = (rows: Row[]) => rows.reduce((sum, r) => sum + (Number.isFinite(r.
 function isStaleReport(rows: any[]): boolean {
   const refresh = rows.find((r) => typeof r?.reportRefreshDate === 'string')?.reportRefreshDate;
   if (!refresh) return false;
-  return daysSince(refresh) > 3;
+  return daysSince(refresh) > REPORT_MAX_AGE_DAYS;
 }
 
 // Graph usage reports share one shape, so one factory covers mailboxes, sites and OneDrive accounts.
@@ -25,8 +25,11 @@ const usage =
   (report: string, map: (x: any) => Row, noun: string, idleDays: number, service?: 'exchange' | 'sharepoint'): Collector =>
   async (g, tid) => {
     const period = service === 'sharepoint' ? 'D180' : 'D30';
-    const source = await safe(() => g.report(`/reports/${report}(period='${period}')?$format=text/csv`));
-    const inventory = service === 'sharepoint' ? usageInventory('sites', source) : [];
+    const [source, liveSites] = await Promise.all([
+      safe(() => g.report(`/reports/${report}(period='${period}')?$format=text/csv`)),
+      service === 'sharepoint' ? siteInventory(g) : Promise.resolve(null),
+    ]);
+    const inventory = service === 'sharepoint' ? sharePointOverview(liveSites, source) : [];
     const id = service === 'exchange' ? 'I14' : 'I06';
     const findings = service ? await measure(tid, id, async () => source?.length
       ? capacity(tid, service, source)

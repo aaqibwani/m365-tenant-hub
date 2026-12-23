@@ -273,36 +273,33 @@ export default function Insights() {
                   <div className="insight-card-title-row">
                     {item.services[0] && (
                       <Link
-                        className="attention-service-logo"
+                        className="insight-service-logo"
                         to={`/${item.services[0]}`}
                         aria-label={serviceLabel(item.services[0])}
                       >
-                        <ServiceLogo service={item.services[0]} size={28} />
+                        <ServiceLogo service={item.services[0]} size={20} />
                       </Link>
                     )}
-                    <div>
-                      <div className="insight-card-badges">
-                        <span className="audit-service-tag">
-                          {item.services.map(serviceLabel).join(', ')}
-                        </span>
-                        <span className="caption">{item.kind}</span>
-                        <Pill s={item.status}>{STATUS_LABEL[item.status]}</Pill>
-                      </div>
-                      <h3 className="insight-card-title">{item.title}</h3>
-                    </div>
+                    <h3 className="insight-card-title">{item.title}</h3>
+                    <span className="audit-service-tag">
+                      {item.services.map(serviceLabel).join(', ')}
+                    </span>
+                    <span className="caption">{item.kind}</span>
+                    <Pill s={item.status}>{STATUS_LABEL[item.status]}</Pill>
                   </div>
                   <Link className="text-link insight-card-link" to={item.path}>
-                    Open <ArrowRight size={15} aria-hidden="true" />
+                    Open <ArrowRight size={14} aria-hidden="true" />
                   </Link>
                 </div>
 
-                <p className="insight-card-detail">{item.detail}</p>
-
-                {item.action && (
-                  <p className="insight-card-action">
-                    <strong>Next:</strong> {item.action}
-                  </p>
-                )}
+                <p className="insight-card-detail">
+                  {item.detail}
+                  {item.action && (
+                    <span className="insight-card-action-inline">
+                      {' '}<strong>Next:</strong> {item.action}
+                    </span>
+                  )}
+                </p>
 
                 {item.meta && <p className="caption insight-card-meta">{item.meta}</p>}
               </article>

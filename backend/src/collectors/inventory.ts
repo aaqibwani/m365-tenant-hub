@@ -4,9 +4,10 @@ import type { Graph } from '../graph';
 import { kpi, na, safe } from './kit';
 
 const day = 86_400_000;
+export const REPORT_MAX_AGE_DAYS = 7;
 const date = z.string().date().transform(Date.parse);
 const instant = z.string().datetime({ offset: true }).transform(Date.parse).pipe(z.number().finite());
-const reportError = 'Check Reports.Read.All and the latest report refresh (within 72 hours).';
+const reportError = `Check Reports.Read.All and the latest report refresh (within ${REPORT_MAX_AGE_DAYS} days).`;
 
 function metric(label: string, value: number | undefined, hint: string, statusText = 'Inventory'): Kpi {
   return { ...(value === undefined ? na(label, hint) : kpi(label, value, 'in', statusText, hint)), overview: true };
@@ -26,15 +27,16 @@ export async function mailboxCount(g: Graph, now = Date.now()): Promise<Kpi> {
   const label = 'Total user mailboxes';
   if (!rows) return metric(label, undefined, reportError);
   const latest = rows.reduce((a, b) => a.reportDate > b.reportDate ? a : b);
-  if (latest.reportDate > now || now - latest.reportDate > 3 * day ||
+  if (latest.reportDate > now || now - latest.reportDate > REPORT_MAX_AGE_DAYS * day ||
       rows.some(r => r.reportDate === latest.reportDate && r.total !== latest.total)) {
-    return metric(label, undefined, reportError);
+    const stamp = new Date(latest.reportDate).toISOString().slice(0, 10);
+    return metric(label, undefined, `Mailbox count report (${stamp}) is out of date or inconsistent.`);
   }
   return metric(label, latest.total, `User mailboxes only · Graph report for ${new Date(latest.reportDate).toISOString().slice(0, 10)}`);
 }
 
 type ActivityRow = {
-  lastActivityDate?: unknown; reportRefreshDate?: unknown; siteId?: unknown; teamId?: unknown; isDeleted?: unknown;
+  lastActivityDate?: unknown; reportRefreshDate?: unknown; siteId?: unknown; siteUrl?: unknown; teamId?: unknown; isDeleted?: unknown;
 };
 
 export function activityAge(row: ActivityRow): number | undefined {
@@ -51,26 +53,28 @@ export function usageInventory(
   const totalLabel = `Total ${noun}`;
   const activeLabel = `Active ${noun}`;
   const inactiveLabel = `Inactive ${noun}`;
-  const asOf = date.safeParse(rows?.[0]?.reportRefreshDate).data;
-  const missing = () => [
-    metric(totalLabel, teamIds?.size, teamIds ? 'Current Microsoft Teams inventory' : reportError),
-    activity(activeLabel, undefined, reportError), activity(inactiveLabel, undefined, reportError),
+  const missing = (reason = reportError) => [
+    metric(totalLabel, teamIds?.size, teamIds ? 'Current Microsoft Teams inventory' : reason),
+    activity(activeLabel, undefined, reason), activity(inactiveLabel, undefined, reason),
   ];
-  if (!rows || asOf === undefined || asOf > now || now - asOf > 3 * day) return missing();
+  if (!rows?.length) return missing(reportError);
+  const asOf = date.safeParse(rows[0]?.reportRefreshDate).data;
+  if (asOf === undefined) return missing('Usage report is missing a valid refresh date.');
+  if (asOf > now || now - asOf > REPORT_MAX_AGE_DAYS * day) {
+    const stamp = new Date(asOf).toISOString().slice(0, 10);
+    return missing(`Usage report refresh date (${stamp}) is older than ${REPORT_MAX_AGE_DAYS} days.`);
+  }
   const seen = new Set<string>();
   const active = emptyCounts();
   const inactive = emptyCounts();
   let known = 0, included = 0;
   for (const row of rows) {
-    if (row.reportRefreshDate !== rows[0].reportRefreshDate) return missing();
-    if (noun === 'sites') {
-      if (row.isDeleted === true) continue;
-      if (row.isDeleted !== false) return missing();
-    }
+    if (row.reportRefreshDate !== rows[0].reportRefreshDate) return missing('Usage report has mixed refresh dates.');
+    if (noun === 'sites' && row.isDeleted !== false) continue;
     const id = noun === 'sites' ? row.siteId : row.teamId;
     const key = typeof id === 'string' ? id.trim().toLowerCase() : '';
     if (teamIds && !teamIds.has(key)) continue;
-    if (key && seen.has(key)) return missing();
+    if (key && seen.has(key)) continue;
     if (key) seen.add(key);
     included++;
     const age = activityAge(row);
@@ -94,12 +98,139 @@ export function usageInventory(
   ];
 }
 
-export async function teamInventory(g: Graph) {
+export interface LiveSite {
+  id: string;
+  siteCollectionId?: string;
+  webUrl?: string;
+  lastModified?: number;
+}
+
+const liveSiteSchema = z.object({
+  id: z.string().min(1),
+  webUrl: z.string().nullish(),
+  lastModifiedDateTime: z.unknown(),
+  isPersonalSite: z.boolean().nullish(),
+});
+
+function normalizeUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  return url.trim().replace(/\/+$/, '').toLowerCase() || undefined;
+}
+
+function extractSiteCollectionGuid(compositeId: string): string | undefined {
+  const parts = compositeId.split(',');
+  const candidate = (parts[1] ?? compositeId).trim().toLowerCase();
+  return z.string().uuid().safeParse(candidate).success ? candidate : undefined;
+}
+
+export async function siteInventory(g: Graph): Promise<LiveSite[] | null> {
   return safe(async () => {
-    const teams = z.array(z.object({ id: z.string().uuid().toLowerCase() })).parse(await g.list('/teams?$select=id'));
+    const raw = await g.list<unknown>('/sites/getAllSites?$select=id,webUrl,lastModifiedDateTime,isPersonalSite');
+    const seen = new Set<string>();
+    const sites: LiveSite[] = [];
+    for (const item of raw) {
+      const parsed = liveSiteSchema.safeParse(item);
+      if (!parsed.success) continue;
+      if (parsed.data.isPersonalSite === true) continue;
+      const key = parsed.data.id.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sites.push({
+        id: key,
+        siteCollectionId: extractSiteCollectionGuid(key),
+        webUrl: normalizeUrl(parsed.data.webUrl),
+        lastModified: instant.safeParse(parsed.data.lastModifiedDateTime).data,
+      });
+    }
+    return sites;
+  });
+}
+
+// Prefer real-time /sites/getAllSites for Total sites and merge with the usage report's
+// lastActivityDate (which includes read views) when available; otherwise use live lastModifiedDateTime.
+export function sharePointOverview(
+  liveSites: LiveSite[] | null,
+  reportRows: ActivityRow[] | null,
+  now = Date.now(),
+): Kpi[] {
+  if (!liveSites) return usageInventory('sites', reportRows, undefined, now);
+
+  const reportById = new Map<string, number>();
+  const reportByUrl = new Map<string, number>();
+  const reportAsOf = date.safeParse(reportRows?.[0]?.reportRefreshDate).data;
+  const freshReport =
+    !!reportRows?.length &&
+    reportAsOf !== undefined &&
+    reportAsOf <= now &&
+    now - reportAsOf <= REPORT_MAX_AGE_DAYS * day;
+
+  if (freshReport && reportRows) {
+    for (const row of reportRows) {
+      if (row.isDeleted === true) continue;
+      const last = date.safeParse(row.lastActivityDate).data;
+      if (last === undefined || last > reportAsOf) continue;
+      const sid = typeof row.siteId === 'string' ? row.siteId.trim().toLowerCase() : '';
+      if (sid) reportById.set(sid, Math.max(reportById.get(sid) ?? 0, last));
+      const url = normalizeUrl(typeof row.siteUrl === 'string' ? row.siteUrl : undefined);
+      if (url) reportByUrl.set(url, Math.max(reportByUrl.get(url) ?? 0, last));
+    }
+  }
+
+  const active = emptyCounts();
+  const inactive = emptyCounts();
+  let known = 0;
+  let mergedReport = false;
+
+  for (const s of liveSites) {
+    const reportLast =
+      (s.siteCollectionId ? reportById.get(s.siteCollectionId) : undefined) ??
+      (s.webUrl ? reportByUrl.get(s.webUrl) : undefined);
+    const liveLast = s.lastModified !== undefined && s.lastModified <= now ? s.lastModified : undefined;
+    if (reportLast !== undefined) mergedReport = true;
+    const effective =
+      reportLast !== undefined && liveLast !== undefined
+        ? Math.max(reportLast, liveLast)
+        : (reportLast ?? liveLast);
+    if (effective === undefined) continue;
+    known++;
+    const ageDays = (now - effective) / day;
+    for (const days of ACTIVITY_WINDOWS) {
+      if (ageDays < days) active[days]++;
+      else inactive[days]++;
+    }
+  }
+
+  const total = liveSites.length;
+  const available = known > 0 || total === 0;
+  const reportStamp = freshReport && reportAsOf !== undefined ? new Date(reportAsOf).toISOString().slice(0, 10) : '';
+  const activityHint = mergedReport
+    ? `Live inventory + ${reportStamp} usage report · ${total - known} unknown`
+    : `Live inventory (based on last modified) · ${total - known} unknown`;
+
+  return [
+    metric('Total sites', total, 'Live SharePoint inventory (excludes personal OneDrive sites)'),
+    activity('Active sites', available ? active : undefined, activityHint),
+    activity('Inactive sites', available ? inactive : undefined, activityHint),
+  ];
+}
+
+export interface LiveTeam {
+  id: string;
+  displayName?: string;
+}
+
+export async function teamInventory(g: Graph): Promise<{ ids: Set<string>; list: LiveTeam[] } | null> {
+  return safe(async () => {
+    const teams = z.array(z.object({
+      id: z.string().uuid().toLowerCase(),
+      displayName: z.string().nullish(),
+    })).parse(await g.list('/teams?$select=id,displayName'));
     const ids = new Set(teams.map(team => team.id));
     if (ids.size !== teams.length) throw new Error('Incomplete team inventory');
-    return ids;
+    return {
+      ids,
+      list: teams.map(t => ({ id: t.id, displayName: t.displayName ?? undefined })),
+    };
   });
 }
 

@@ -9,32 +9,75 @@ const team = z.object({
   activeSharedChannels: z.number().int().nonnegative(), activeUsers: z.number().int().nonnegative(),
 });
 
+const teamGroup = z.object({
+  id: z.string().uuid().toLowerCase(),
+  visibility: z.string().nullish(),
+});
+
 export const teams: Collector = async (g) => {
-  const [report, ids] = await Promise.all([
+  const [report, liveTeams, teamGroups] = await Promise.all([
     safe(() => g.report("/reports/getTeamsTeamActivityDetail(period='D180')")),
     teamInventory(g),
+    safe(async () =>
+      teamGroup.array().parse(
+        await g.list<unknown>("/groups?$filter=resourceProvisioningOptions/Any(x:x eq 'Team')&$select=id,visibility&$top=999"),
+      ),
+    ),
   ]);
-  const inventory = usageInventory('teams', report, ids ?? undefined);
+  const ids = liveTeams?.ids;
+  const inventory = usageInventory('teams', report, ids);
   const result = team.array().nonempty().safeParse(report);
   const rows = result.data ?? [];
 
   const activeRows = ids ? rows.filter((t) => ids.has(t.teamId?.toLowerCase() ?? '')) : rows;
+  const reportById = new Map(activeRows.map((t) => [t.teamId?.toLowerCase() ?? '', t]));
   const idle = activeRows.filter((t) => (activityAge(t) ?? -1) >= 90);
   const withGuests = activeRows.filter((t) => t.guests > 0);
   const shared = activeRows.filter((t) => t.activeSharedChannels > 0);
-  const publicTeams = activeRows.filter((t) => t.teamType === 'Public');
 
-  // Team IDs are group IDs. Owners are checked in batches of 20 and capped to keep the page fast.
-  const sample = activeRows.filter(t => z.string().uuid().safeParse(t.teamId).success).slice(0, 1000);
+  // Prefer live Group visibility for Public teams; fall back to the activity report when unavailable.
+  const publicTeamsCount = teamGroups !== null
+    ? teamGroups.filter((grp) => grp.visibility === 'Public').length
+    : result.success
+      ? activeRows.filter((t) => t.teamType === 'Public').length
+      : null;
+
+  // Prefer live /teams list for ownerless checks so ownership works in real time without waiting on reports.
+  const ownerCandidates = liveTeams
+    ? liveTeams.list.slice(0, 1000).map((t) => {
+        const rep = reportById.get(t.id);
+        return {
+          teamId: t.id,
+          teamName: t.displayName || rep?.teamName || 'Unavailable',
+          activeUsers: rep?.activeUsers,
+          lastActivityDate: rep?.lastActivityDate ?? null,
+        };
+      })
+    : activeRows
+        .filter((t) => z.string().uuid().safeParse(t.teamId).success)
+        .slice(0, 1000)
+        .map((t) => ({
+          teamId: t.teamId!,
+          teamName: t.teamName || 'Unavailable',
+          activeUsers: t.activeUsers,
+          lastActivityDate: t.lastActivityDate,
+        }));
+  const totalCandidateCount = liveTeams ? liveTeams.list.length : activeRows.length;
+
   const [owners, apps] = await Promise.all([
-    sample.length ? safe(() =>
-      g.batch<{ value: { '@odata.type'?: string }[] }>(sample.map((t) => `/groups/${t.teamId}/owners?$select=id&$top=1`))) : Promise.resolve(null),
+    ownerCandidates.length
+      ? safe(() =>
+          g.batch<{ value: { '@odata.type'?: string }[] }>(
+            ownerCandidates.map((t) => `/groups/${t.teamId}/owners?$select=id&$top=1`),
+          ),
+        )
+      : Promise.resolve(null),
     safe(() =>
       g.list<any>("/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,publishingState)"),
     ),
   ]);
   let checked = 0;
-  const orphans = sample.filter((_, i) => {
+  const orphans = ownerCandidates.filter((_, i) => {
     const response = owners?.[i];
     if (response?.status !== 200 || !Array.isArray(response.body?.value)) return false;
     checked++;
@@ -47,12 +90,14 @@ export const teams: Collector = async (g) => {
     kpis: [
       ...inventory,
       checked
-        ? kpi('Teams without an owner', orphans.length, !orphans.length && checked < rows.length ? 'in' : level(orphans.length),
-            'Review', `Checked ${checked} of ${rows.length} teams`)
+        ? kpi('Teams without an owner', orphans.length, !orphans.length && checked < totalCandidateCount ? 'in' : level(orphans.length),
+            'Review', `Checked ${checked} of ${totalCandidateCount} teams`)
         : na('Teams without an owner', 'Needs visible team IDs and Group.Read.All'),
+      publicTeamsCount !== null
+        ? kpi('Public teams', publicTeamsCount, 'in', 'Info', 'Anyone in the organization can join')
+        : na('Public teams', 'Needs Group.Read.All or Reports.Read.All'),
       ...(result.success ? [
         kpi('Teams with guests', withGuests.length, level(withGuests.length), 'Review', 'External members can read and post'),
-        kpi('Public teams', publicTeams.length, 'in', 'Info', 'Anyone in the organization can join'),
         kpi('Teams with shared channels', shared.length, 'in', 'Info', 'Cross-tenant access settings apply'),
       ] : [na('Team activity', 'Verify Reports.Read.All and the Teams activity report.')]),
       apps === null
@@ -71,7 +116,11 @@ export const teams: Collector = async (g) => {
       {
         title: 'Teams without an owner',
         columns: ['Team', 'Active users', 'Last active'],
-        rows: orphans.slice(0, 8).map((t) => [t.teamName || 'Unavailable', String(t.activeUsers), t.lastActivityDate || 'Unknown']),
+        rows: orphans.slice(0, 8).map((t) => [
+          t.teamName,
+          t.activeUsers !== undefined ? String(t.activeUsers) : '—',
+          t.lastActivityDate || 'Unknown',
+        ]),
       },
       {
         title: 'Longest inactive teams (90+ days)',

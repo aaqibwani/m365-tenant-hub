@@ -119,13 +119,14 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `AppCatalog.Read.All` | Custom Teams apps awaiting approval |
 | `eDiscovery.Read.All` | eDiscovery cases |
 | `SharePointTenantSettings.Read.All` | Tenant external sharing level |
+| `Sites.Read.All` | Real-time SharePoint site inventory (`GET /sites/getAllSites`); without it, falls back to the usage report |
 
 ### Service overview
 
 These 11 metrics run on the normal service refresh, without a `GRAPH_INSIGHTS` flag. Grant the relevant Microsoft Graph **application** permissions above with admin consent on the existing Entra app. After deploying both services, refresh the four service pages to replace cached snapshots.
 
 - **Exchange Online:** Total user mailboxes is the newest daily `Total` in [mailbox usage counts](https://learn.microsoft.com/graph/api/reportroot-getmailboxusagemailboxcounts?view=graph-rest-1.0) (`D7`), not the sum of the week or an inventory of all mailbox types.
-- **SharePoint Online:** Total, active and inactive sites cover non-deleted rows in the [site usage report](https://learn.microsoft.com/graph/api/reportroot-getsharepointsiteusagedetail?view=graph-rest-1.0) (`D180`). This does not require `Sites.Read.All`.
+- **SharePoint Online:** Total, active and inactive sites use real-time [GET /sites/getAllSites](https://learn.microsoft.com/graph/api/site-getallsites?view=graph-rest-1.0) (`Sites.Read.All`, excluding personal OneDrive sites) merged with the [site usage report](https://learn.microsoft.com/graph/api/reportroot-getsharepointsiteusagedetail?view=graph-rest-1.0) (`D180`) when available, or live `lastModifiedDateTime` if the report is delayed. Without `Sites.Read.All`, falls back to non-deleted rows in the usage report.
 - **Teams:** Total teams comes from [the current team list](https://learn.microsoft.com/graph/api/teams-list?view=graph-rest-1.0). Active and inactive counts use matching team IDs in the [team activity report](https://learn.microsoft.com/graph/api/reportroot-getteamsteamactivitydetail?view=graph-rest-1.0) (`D180`). Hidden or unmatched IDs have unknown activity. If the list is unavailable, the overview identifies the report-only scope. If only the report is unavailable, the inventory total remains available.
 - **Entra ID:** Total, active, disabled and guest users come from [the user list](https://learn.microsoft.com/graph/api/user-list?view=graph-rest-1.0). The total includes guests and shows the enabled count separately. Active means enabled with a successful interactive or non-interactive sign-in during the selected interval (`signInActivity.lastSuccessfulSignInDateTime`). Guests can be active or disabled. If sign-in access is denied, the collector retries the directory read without activity.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mailboxCount, usageInventory, userActivityPath, userInventory } from '../src/collectors/inventory';
+import { mailboxCount, sharePointOverview, siteInventory, usageInventory, userActivityPath, userInventory } from '../src/collectors/inventory';
 import { teams } from '../src/collectors/teams';
 import { parseReportCsv, type Graph } from '../src/graph';
 import { identities } from '../src/posture/identities';
@@ -28,7 +28,7 @@ ${date(1)},40,20,${date(2)},7`;
     expect(report).toHaveBeenCalledWith("/reports/getMailboxUsageMailboxCounts(period='D7')");
   });
 
-  it.each([[4, 100], [-1, 100], [1, -1], [1, null]])('rejects unusable mailbox counts (age %s, total %s)', async (age, total) => {
+  it.each([[8, 100], [-1, 100], [1, -1], [1, null]])('rejects unusable mailbox counts (age %s, total %s)', async (age, total) => {
     const report = vi.fn().mockResolvedValue([{ reportDate: date(Number(age)), total }]);
     expect((await mailboxCount({ report } as unknown as Graph, now)).value).toBe('n/a');
   });
@@ -44,11 +44,30 @@ ${date(1)},40,20,${date(2)},7`;
     expect(usageInventory('sites', [site(1, null)], undefined, now).map(k => k.value)).toEqual(['1', 'n/a', 'n/a']);
   });
 
-  it('does not present stale, mixed or duplicate site reports as a complete inventory', () => {
-    const old = { ...site(2, 8), reportRefreshDate: date(5) };
-    for (const report of [[old], [site(1, 0), old], [site(1, 2), site(1, 2)]]) {
+  it('rejects stale (>7d) and mixed-date site reports while deduplicating repeated site IDs', () => {
+    const old = { ...site(2, 8), reportRefreshDate: date(8) };
+    for (const report of [[old], [site(1, 0), old]]) {
       expect(usageInventory('sites', report, undefined, now).every(k => k.value === 'n/a')).toBe(true);
     }
+    expect(usageInventory('sites', [site(1, 2), site(1, 2)], undefined, now)[0].value).toBe('1');
+  });
+
+  it('collects real-time SharePoint sites via getAllSites, excludes personal sites, and merges report activity', async () => {
+    const list = vi.fn().mockResolvedValue([
+      { id: `contoso.sharepoint.com,${id(1)},${id(10)}`, webUrl: 'https://contoso.sharepoint.com/sites/a', lastModifiedDateTime: ago(120), isPersonalSite: false },
+      { id: `contoso.sharepoint.com,${id(2)},${id(20)}`, webUrl: 'https://contoso.sharepoint.com/sites/b', lastModifiedDateTime: ago(5), isPersonalSite: false },
+      { id: `contoso.sharepoint.com,${id(3)},${id(30)}`, webUrl: 'https://contoso-my.sharepoint.com/personal/u', lastModifiedDateTime: ago(1), isPersonalSite: true },
+    ]);
+    const live = await siteInventory({ list } as unknown as Graph);
+    expect(live).toHaveLength(2);
+    // Without report: site 1 is 120d old (inactive at 90d), site 2 is 5d old (active at 90d).
+    const liveOnly = sharePointOverview(live, null, now);
+    expect(liveOnly.map(k => k.value)).toEqual(['2', '1', '1']);
+    expect(liveOnly[1].hint).toContain('last modified');
+    // With report showing recent read activity on site 1 (10d ago): both are active at 90d.
+    const merged = sharePointOverview(live, [site(1, 10)], now);
+    expect(merged.map(k => k.value)).toEqual(['2', '2', '0']);
+    expect(merged[1].hint).toContain('usage report');
   });
 
   it('matches Teams IDs case-insensitively, excluding removed teams and leaving unmatched inventory unknown', () => {
@@ -61,12 +80,22 @@ ${date(1)},40,20,${date(2)},7`;
     expect(metrics[1].hint).toContain('2 unknown');
   });
 
-  it('keeps the full team count when the report is denied', async () => {
-    const list = vi.fn().mockResolvedValueOnce([{ id: id(1) }, { id: id(2) }]).mockResolvedValue([]);
+  it('collects real-time Teams total, ownerless teams, and public teams even when the report is denied', async () => {
+    const list = vi.fn(async (path: string) => {
+      if (path.startsWith('/teams?')) return [{ id: id(1), displayName: 'Ops' }, { id: id(2), displayName: 'Eng' }];
+      if (path.startsWith('/groups?')) return [{ id: id(1), visibility: 'Public' }, { id: id(2), visibility: 'Private' }];
+      return [];
+    });
+    const batch = vi.fn(async () => [
+      { status: 200, body: { value: [] } },
+      { status: 200, body: { value: [{ '@odata.type': '#microsoft.graph.user' }] } },
+    ]);
     const report = vi.fn().mockRejectedValue(new Error('Graph 403'));
-    const result = await teams({ list, report } as unknown as Graph, 'test');
-    expect(list).toHaveBeenCalledWith('/teams?$select=id');
+    const result = await teams({ list, batch, report } as unknown as Graph, 'test');
+    expect(list).toHaveBeenCalledWith('/teams?$select=id,displayName');
     expect(result.kpis.filter(k => k.overview).map(k => k.value)).toEqual(['2', 'n/a', 'n/a']);
+    expect(result.kpis.find(k => k.label === 'Teams without an owner')?.value).toBe('1');
+    expect(result.kpis.find(k => k.label === 'Public teams')?.value).toBe('1');
   });
 
   it('counts guest and disabled status independently and shares one directory read with staleAccounts', async () => {

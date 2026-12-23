@@ -8,7 +8,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, AlertCircle, AlertTriangle, CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
-import { GraphEvidence } from '../components/GraphEvidence';
 import { PostureSummary, serviceStatus } from '../components/Posture';
 import { ServiceLogo, serviceMeta } from '../components/ServiceLogo';
 import {
@@ -232,7 +231,6 @@ export default function Overview() {
       )}
 
       {!q.error && <PostureSummary snapshots={snaps} />}
-      {!q.error && <GraphEvidence snapshots={snaps} overview />}
 
       {q.isLoading && (
         <>
