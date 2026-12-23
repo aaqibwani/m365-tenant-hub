@@ -103,7 +103,8 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `Reports.Read.All` | User mailbox count; mailbox, SharePoint, OneDrive and Teams usage reports |
 | `Team.ReadBasic.All` | Current Teams inventory; without it, the total is limited to the usage report |
 | `User.Read.All` | Entra user inventory, disabled accounts and guests |
-| `AuditLog.Read.All` | Active users by successful sign-in (Entra ID P1/P2), MFA registration report and sign-in log aggregates (24h sample) |
+| `AuditLog.Read.All` | Active users by successful sign-in (Entra ID P1/P2), Entra directory audit logs, MFA registration report and sign-in log aggregates (24h sample) |
+| `AuditLogsQuery.Read.All` | Microsoft Purview unified audit log search on the Audit log page (or workload-scoped `AuditLogsQuery-*.Read.All`) |
 | `Policy.Read.All` | Conditional Access policy list |
 | `Application.Read.All` | App registration credential expiry |
 | `IdentityRiskyUser.Read.All` | High-risk users (Entra ID P2) |

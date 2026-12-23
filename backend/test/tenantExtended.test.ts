@@ -21,13 +21,27 @@ describe('health, intune, defender, and onedrive collectors', () => {
           { service: 'Microsoft Entra', title: 'Login', classification: 'incident', startDateTime: isoOffset(-1) },
         ];
       }
-      return [{ actionRequiredByDateTime: isoOffset(10) }, { actionRequiredByDateTime: isoOffset(-10) }];
+      return [
+        {
+          id: 'MC1001',
+          title: 'Upcoming Exchange change',
+          category: 'planForChange',
+          services: ['Exchange Online'],
+          actionRequiredByDateTime: isoOffset(10),
+          lastModifiedDateTime: isoOffset(-1),
+          body: { content: '<p>Action required<br/>Update connectors.</p>' },
+        },
+        { id: 'MC1002', title: 'Past change', category: 'stayInformed', actionRequiredByDateTime: isoOffset(-10) },
+      ];
     });
     const out = await health({ list } as unknown as Graph, 't');
     expect(kpiOf(out, 'Active incidents').value).toBe('2');
     expect(kpiOf(out, 'Workloads with open issues').value).toBe('3');
     expect(kpiOf(out, 'Active advisories').value).toBe('2');
     expect(kpiOf(out, 'Message center changes needing action').value).toBe('1');
+    expect(out.healthItems?.issues).toHaveLength(4);
+    expect(out.healthItems?.messages).toHaveLength(2);
+    expect(out.healthItems?.messages[0]?.body).toBe('Action required\nUpdate connectors.');
     expect(list).toHaveBeenCalledWith('/admin/serviceAnnouncement/messages?$top=100', 1);
   });
 

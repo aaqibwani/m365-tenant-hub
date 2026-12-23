@@ -9,6 +9,7 @@ import { deliveryInput, lookupDelivery } from './insights/delivery';
 import { present } from './insights/evidence';
 import { collectAndStore, collectTenant, inflight, refreshWait, startScheduler } from './scheduler';
 import { correlateInsights } from './insights/correlate';
+import { fetchAuditLogs } from './insights/auditLogs';
 import { lookupUser } from './insights/userLookup';
 import { z } from 'zod';
 import { latest, latestAll, migrate, pool, registerTenant, touchTenant, type TenantStatus } from './store';
@@ -162,6 +163,25 @@ app.get<{ Params: { upn: string } }>('/api/users/:upn', async (req, reply) => {
   if (!upn || upn.length > 320) return reply.code(400).send({ error: 'Invalid user principal name' });
   const snapshots = (await latestAll(req.user.tid)).map(s => present(s, req.user.tid));
   return { upn, hits: lookupUser(upn, snapshots) };
+});
+
+const auditQueryParams = z.object({
+  hours: z.coerce.number().refine((v): v is 24 | 72 | 168 => v === 24 || v === 72 || v === 168).default(24),
+  refresh: z.enum(['true', 'false']).optional(),
+});
+
+app.get('/api/audit-logs', async (req, reply) => {
+  const parsed = auditQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    return reply.code(400).send({ error: 'Invalid audit log parameters. Use hours=24, 72, or 168.' });
+  }
+  const { tid } = req.user;
+  const forceRefresh = parsed.data.refresh === 'true';
+  if (forceRefresh) {
+    const wait = refreshWait(`${tid}:audit`);
+    if (wait) return reply.header('Retry-After', String(wait)).code(429).send({ error: `Refresh is limited, try again in ${wait}s` });
+  }
+  return fetchAuditLogs(graphFor(tid), tid, parsed.data.hours, forceRefresh);
 });
 
 app.get<{ Params: { key: string } }>('/api/services/:key', async (req, reply) => {

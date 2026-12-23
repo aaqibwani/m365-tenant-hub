@@ -84,6 +84,25 @@ const WORKLOAD_MAP: Record<string, string> = {
   azureactivedirectory: 'entra',
 };
 
+function plainText(raw: unknown, maxLen = 4000): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const text = raw
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/\s*(?:p|div|li|h[1-6]|tr)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!text) return undefined;
+  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
+}
+
 export const health: Collector = async (g) => {
   const [issues, messages] = await Promise.all([
     g.list<any>('/admin/serviceAnnouncement/issues?$filter=isResolved eq false'),
@@ -95,6 +114,48 @@ export const health: Collector = async (g) => {
     issues.map((i) => WORKLOAD_MAP[String(i.service ?? '').replace(/\s/g, '').toLowerCase()] ?? String(i.service)),
   );
   const needAction = (messages ?? []).filter((m) => m.actionRequiredByDateTime && Date.parse(m.actionRequiredByDateTime) > Date.now()).length;
+
+  const issueItems = [...issues]
+    .sort((a, b) => String(b.lastModifiedDateTime ?? b.startDateTime ?? '').localeCompare(String(a.lastModifiedDateTime ?? a.startDateTime ?? '')))
+    .slice(0, 50)
+    .map((i, idx) => ({
+      id: String(i.id ?? `issue-${idx}`),
+      title: String(i.title ?? 'Untitled issue'),
+      service: String(i.service ?? 'Microsoft 365'),
+      classification: String(i.classification ?? 'advisory'),
+      status: String(i.status ?? 'unknown'),
+      impactDescription: plainText(i.impactDescription, 1500),
+      feature: typeof i.feature === 'string' && i.feature ? i.feature : undefined,
+      startDateTime: typeof i.startDateTime === 'string' ? i.startDateTime : undefined,
+      lastModifiedDateTime: typeof i.lastModifiedDateTime === 'string' ? i.lastModifiedDateTime : undefined,
+      posts: Array.isArray(i.posts)
+        ? i.posts
+            .slice(-5)
+            .reverse()
+            .map((p: any) => ({
+              createdDateTime: typeof p?.createdDateTime === 'string' ? p.createdDateTime : undefined,
+              description: plainText(p?.description?.content, 1500) ?? '',
+            }))
+            .filter((p: { description: string }) => p.description.length > 0)
+        : undefined,
+    }));
+
+  const messageItems = [...(messages ?? [])]
+    .sort((a, b) => String(b.lastModifiedDateTime ?? b.startDateTime ?? '').localeCompare(String(a.lastModifiedDateTime ?? a.startDateTime ?? '')))
+    .slice(0, 50)
+    .map((m, idx) => ({
+      id: String(m.id ?? `msg-${idx}`),
+      title: String(m.title ?? 'Untitled message'),
+      services: Array.isArray(m.services) ? m.services.map(String) : [],
+      category: String(m.category ?? 'stayInformed'),
+      severity: typeof m.severity === 'string' ? m.severity : undefined,
+      isMajorChange: typeof m.isMajorChange === 'boolean' ? m.isMajorChange : undefined,
+      actionRequiredByDateTime: typeof m.actionRequiredByDateTime === 'string' ? m.actionRequiredByDateTime : undefined,
+      lastModifiedDateTime: typeof m.lastModifiedDateTime === 'string' ? m.lastModifiedDateTime : undefined,
+      startDateTime: typeof m.startDateTime === 'string' ? m.startDateTime : undefined,
+      body: plainText(m.body?.content, 4000),
+    }));
+
   return {
     kpis: [
       kpi('Active incidents', incidents, level(incidents, 'cr'), incidents ? 'Action needed' : 'Healthy', 'Tenant-impacting service incidents'),
@@ -105,8 +166,13 @@ export const health: Collector = async (g) => {
         : kpi('Message center changes needing action', needAction, level(needAction), 'Plan', 'Changes with an action-by date ahead (up to 100 recent)'),
     ],
     tables: [
-      { title: 'Active issues', columns: ['Service', 'Issue', 'Type', 'Started'], rows: issues.slice(0, 8).map((i) => [i.service, i.title, i.classification, String(i.startDateTime).slice(0, 10)]) },
+      { title: 'Service health', columns: ['Service', 'Issue', 'Type', 'Started'], rows: issueItems.slice(0, 20).map((i) => [i.service, i.title, i.classification, String(i.startDateTime ?? '').slice(0, 10) || '—']) },
+      { title: 'Message center', columns: ['Title', 'Category', 'Action by', 'Updated'], rows: messageItems.slice(0, 20).map((m) => [m.title, m.category, String(m.actionRequiredByDateTime ?? '').slice(0, 10) || '—', String(m.lastModifiedDateTime ?? m.startDateTime ?? '').slice(0, 10) || '—']) },
     ],
+    healthItems: {
+      issues: issueItems,
+      messages: messageItems,
+    },
   };
 };
 

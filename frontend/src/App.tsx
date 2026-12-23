@@ -1,6 +1,6 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
-import { LayoutDashboard, UserSearch } from 'lucide-react';
+import { LayoutDashboard, ScrollText, Sparkles } from 'lucide-react';
 import { Fragment, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,8 @@ import SignIn from './pages/SignIn';
 const Overview = lazy(() => import('./pages/Overview'));
 const Onboarding = lazy(() => import('./pages/Onboarding'));
 const ServicePage = lazy(() => import('./pages/ServicePage'));
-const UserLookup = lazy(() => import('./pages/UserLookup'));
+const Insights = lazy(() => import('./pages/Insights'));
+const AuditLog = lazy(() => import('./pages/AuditLog'));
 
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
@@ -158,10 +159,7 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
       <aside className="side">
         <div className="brand">
           <BrandMark plain />
-          <div>
-            M365 Tenant Hub
-            <small>Multi-tenant admin insights</small>
-          </div>
+          <span className="brand-name">M365 Tenant Hub</span>
         </div>
 
         <nav className="nav" aria-label="Services">
@@ -170,9 +168,13 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
             <LayoutDashboard aria-hidden="true" />
             <span>Overview</span>
           </NavLink>
-          <NavLink to="/lookup" className={active}>
-            <UserSearch aria-hidden="true" />
-            <span>User lookup</span>
+          <NavLink to="/insights" className={active}>
+            <Sparkles aria-hidden="true" />
+            <span>Insights</span>
+          </NavLink>
+          <NavLink to="/audit-log" className={active}>
+            <ScrollText aria-hidden="true" />
+            <span>Audit log</span>
           </NavLink>
 
           {groups.map((group) => (
@@ -193,11 +195,6 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
             </Fragment>
           ))}
         </nav>
-
-        <div className="side-promo">
-          <h5>Tenant insights</h5>
-          <p>Snapshot-based health and configuration across your Microsoft 365 workloads.</p>
-        </div>
       </aside>
 
       <div className="content">
@@ -217,7 +214,8 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Overview />} />
-              <Route path="/lookup" element={<UserLookup />} />
+              <Route path="/insights" element={<Insights />} />
+              <Route path="/audit-log" element={<AuditLog />} />
               <Route path="/:key" element={<ServicePage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>

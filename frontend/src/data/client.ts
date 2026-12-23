@@ -1,4 +1,4 @@
-import type { OverviewPayload, ServiceKey, ServiceSnapshot, UserLookupHit } from '@hub/shared';
+import type { AuditHours, AuditLogsPayload, OverviewPayload, ServiceKey, ServiceSnapshot } from '@hub/shared';
 import { api } from '../api';
 
 export interface DashboardClient {
@@ -7,7 +7,7 @@ export interface DashboardClient {
   getService(key: ServiceKey): Promise<ServiceSnapshot>;
   refreshAll(): Promise<void>;
   refreshService(key: ServiceKey): Promise<void>;
-  lookupUser(upn: string): Promise<{ upn: string; hits: UserLookupHit[] }>;
+  getAuditLogs(hours: AuditHours, refresh?: boolean): Promise<AuditLogsPayload>;
 }
 
 const liveClient: DashboardClient = {
@@ -25,7 +25,8 @@ const liveClient: DashboardClient = {
     await api<unknown>(`/services/${key}/refresh`, 'POST');
   },
 
-  lookupUser: (upn) => api<{ upn: string; hits: UserLookupHit[] }>(`/users/${encodeURIComponent(upn)}`),
+  getAuditLogs: (hours, refresh = false) =>
+    api<AuditLogsPayload>(`/audit-logs?hours=${hours}${refresh ? '&refresh=true' : ''}`),
 };
 
 const useDemo =
@@ -53,7 +54,7 @@ export const dashboardClient: DashboardClient = {
 
   refreshService: async (key) => (await getClient()).refreshService(key),
 
-  lookupUser: async (upn) => (await getClient()).lookupUser(upn),
+  getAuditLogs: async (hours, refresh) => (await getClient()).getAuditLogs(hours, refresh),
 };
 
 // This endpoint always uses the authenticated backend.

@@ -77,6 +77,37 @@ export interface CorrelatedInsight {
   services: ServiceKey[];
 }
 
+export interface HealthIssueItem {
+  id: string;
+  title: string;
+  service: string;
+  classification: string;
+  status: string;
+  impactDescription?: string;
+  feature?: string;
+  startDateTime?: string;
+  lastModifiedDateTime?: string;
+  posts?: { createdDateTime?: string; description: string }[];
+}
+
+export interface MessageCenterItem {
+  id: string;
+  title: string;
+  services: string[];
+  category: string;
+  severity?: string;
+  isMajorChange?: boolean;
+  actionRequiredByDateTime?: string;
+  lastModifiedDateTime?: string;
+  startDateTime?: string;
+  body?: string;
+}
+
+export interface HealthItems {
+  issues: HealthIssueItem[];
+  messages: MessageCenterItem[];
+}
+
 export interface ServiceSnapshot {
   service: ServiceKey;
   collectedAt: string;
@@ -88,6 +119,7 @@ export interface ServiceSnapshot {
   findings?: InsightResult[];
   posture?: PostureFinding[];
   deliveryLookup?: boolean;
+  healthItems?: HealthItems;
 }
 
 export interface OverviewPayload {
@@ -102,6 +134,52 @@ export interface UserLookupHit {
   row: string[];
 }
 
+export type AuditService =
+  | 'entra'
+  | 'exchange'
+  | 'sharepoint'
+  | 'onedrive'
+  | 'teams'
+  | 'defender'
+  | 'intune'
+  | 'purview'
+  | 'other';
+
+export type AuditSource = 'entra' | 'purview';
+
+export const AUDIT_HOURS = [24, 72, 168] as const;
+export type AuditHours = typeof AUDIT_HOURS[number];
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  source: AuditSource;
+  service: AuditService;
+  rawService: string;
+  category: string;
+  activity: string;
+  actor: string;
+  target: string;
+  result: string;
+  ipAddress?: string;
+}
+
+export interface AuditSourceStatus {
+  state: 'ready' | 'running' | 'unavailable' | 'failed';
+  count: number;
+  detail?: string;
+}
+
+export interface AuditLogsPayload {
+  hours: AuditHours;
+  collectedAt: string;
+  entries: AuditLogEntry[];
+  sources: {
+    entra: AuditSourceStatus;
+    purview: AuditSourceStatus;
+  };
+}
+
 export const SERVICES: { key: ServiceKey; label: string; group: string }[] = [
   { key: 'exchange', label: 'Exchange Online', group: 'Workloads' },
   { key: 'sharepoint', label: 'SharePoint Online', group: 'Workloads' },
@@ -112,5 +190,5 @@ export const SERVICES: { key: ServiceKey; label: string; group: string }[] = [
   { key: 'intune', label: 'Intune', group: 'Security and identity' },
   { key: 'purview', label: 'Purview', group: 'Security and identity' },
   { key: 'licensing', label: 'Licensing', group: 'Operations' },
-  { key: 'health', label: 'Service health', group: 'Operations' },
+  { key: 'health', label: 'Health', group: 'Operations' },
 ];

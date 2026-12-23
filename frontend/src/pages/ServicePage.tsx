@@ -7,20 +7,22 @@ import { dashboardClient, getConsentInfo } from '../data/client';
 import { safeConsentUrl } from '../msal';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { GraphEvidence } from '../components/GraphEvidence';
+import { HealthBoard } from '../components/HealthBoard';
 import { Posture, serviceStatus } from '../components/Posture';
 import {
   Header, KpiCard, Table, StatePanel, Pill,
 } from '../components';
 
-function ServiceOverview({ metrics }: { metrics: Kpi[] }) {
+function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
   const [days, setDays] = useState<ActivityDays>(90);
+  const hasActivity = metrics.some((k) => k.activityCounts);
+
   return (
-    <section className="section-block">
-      <div className="section-heading section-heading-wrap">
-        <h2>Service overview</h2>
-        {metrics.some(k => k.activityCounts) && (
+    <section className="section-block" aria-label="Service indicators">
+      {hasActivity && (
+        <div className="kpi-toolbar">
           <div className="filter-chips" role="group" aria-label="Activity window">
-            {ACTIVITY_WINDOWS.map(windowDays => (
+            {ACTIVITY_WINDOWS.map((windowDays) => (
               <button
                 key={windowDays}
                 type="button"
@@ -32,15 +34,29 @@ function ServiceOverview({ metrics }: { metrics: Kpi[] }) {
               </button>
             ))}
           </div>
-        )}
-      </div>
-      <div className="kpi-grid service-overview" aria-live="polite">
-        {metrics.map(k => (
-          <KpiCard key={k.label} k={k.activityCounts
-            ? { ...k, value: String(k.activityCounts[days]), statusText: `${days} days` }
-            : k} />
-        ))}
-      </div>
+        </div>
+      )}
+
+      {metrics.length ? (
+        <div className="kpi-grid" aria-live="polite">
+          {metrics.map((k) => (
+            <KpiCard
+              key={k.label}
+              k={
+                k.activityCounts
+                  ? { ...k, value: String(k.activityCounts[days]), statusText: `${days} days` }
+                  : k
+              }
+            />
+          ))}
+        </div>
+      ) : (
+        <StatePanel
+          state="empty"
+          title="No indicators available"
+          description="This collection did not return any KPI values."
+        />
+      )}
     </section>
   );
 }
@@ -95,8 +111,6 @@ export default function ServicePage() {
   }
 
   const snapshot = q.data;
-  const overview = snapshot?.kpis.filter(k => k.overview) ?? [];
-  const indicators = snapshot?.kpis.filter(k => !k.overview) ?? [];
   const waiting = !!snapshot?.pending && !snapshot.kpis.length;
   const consentUrl = safeConsentUrl(me.data?.consentUrl);
   const status = snapshot
@@ -185,59 +199,35 @@ export default function ServicePage() {
 
       {waiting && <StatePanel state="loading" />}
 
-      {!q.error && !snapshot?.error && !snapshot?.notImplemented && overview.length > 0 && (
-        <ServiceOverview key={svc.key} metrics={overview} />
+      {!q.error && snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
+        <ServiceMetrics key={svc.key} metrics={snapshot.kpis} />
       )}
+
       {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
       {!q.error && !!snapshot?.posture?.length && <Posture key={svc.key} findings={snapshot.posture} />}
       {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
 
-      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
-        <>
-          <section className="section-block">
-            <div className="section-heading">
-              <div>
-                <h2>Key indicators</h2>
-                <p className="caption">
-                  Current metrics reported by Microsoft 365
-                </p>
-              </div>
+      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (
+        <HealthBoard healthItems={snapshot.healthItems} tables={snapshot.tables} />
+      )}
+
+      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key !== 'health' && snapshot.tables.length > 0 && (
+        <section className="section-block">
+          <div className="section-heading">
+            <div>
+              <h2>Details</h2>
+              <p className="caption">
+                Records and findings returned by the collector
+              </p>
             </div>
+          </div>
 
-            {indicators.length ? (
-              <div className="kpi-grid">
-                {indicators.map((kpi) => (
-                  <KpiCard key={kpi.label} k={kpi} />
-                ))}
-              </div>
-            ) : (
-              <StatePanel
-                state="empty"
-                title="No indicators available"
-                description="This collection did not return any KPI values."
-              />
-            )}
-          </section>
-
-          {snapshot.tables.length > 0 && (
-            <section className="section-block">
-              <div className="section-heading">
-                <div>
-                  <h2>Details</h2>
-                  <p className="caption">
-                    Records and findings returned by the collector
-                  </p>
-                </div>
-              </div>
-
-              <div className="data-table-grid">
-                {snapshot.tables.map((table) => (
-                  <Table key={`${svc.key}-${table.title}`} t={table} />
-                ))}
-              </div>
-            </section>
-          )}
-        </>
+          <div className="data-table-grid">
+            {snapshot.tables.map((table) => (
+              <Table key={`${svc.key}-${table.title}`} t={table} />
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

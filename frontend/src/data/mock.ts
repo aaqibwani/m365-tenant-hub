@@ -1,4 +1,4 @@
-import { SERVICES, type OverviewPayload, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
+import { SERVICES, type AuditHours, type AuditLogsPayload, type OverviewPayload, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
 import type { DashboardClient } from './client';
 
 const collectedAt = new Date().toISOString();
@@ -52,24 +52,6 @@ export const mockClient: DashboardClient = {
     return { services: demoSnapshots, insights: [] };
   },
 
-  async lookupUser(upn: string) {
-    return {
-      upn,
-      hits: demoSnapshots.flatMap((snapshot) =>
-        snapshot.tables.flatMap((table) =>
-          table.rows
-            .filter((row) => row.join(' ').toLowerCase().includes(upn.toLowerCase()))
-            .map((row) => ({
-              service: snapshot.service,
-              source: table.title,
-              columns: table.columns,
-              row,
-            })),
-        ),
-      ),
-    };
-  },
-
   async getService(key) {
     const snapshot = byKey.get(key);
     if (!snapshot) throw new Error(`No demo data for service: ${key}`);
@@ -79,4 +61,81 @@ export const mockClient: DashboardClient = {
   async refreshAll() {},
 
   async refreshService(_key) {},
+
+  async getAuditLogs(hours: AuditHours): Promise<AuditLogsPayload> {
+    const now = Date.now();
+    return {
+      hours,
+      collectedAt: new Date(now).toISOString(),
+      sources: {
+        entra: { state: 'ready', count: 2 },
+        purview: { state: 'ready', count: 3 },
+      },
+      entries: [
+        {
+          id: 'entra:demo-1',
+          timestamp: new Date(now - 10 * 60_000).toISOString(),
+          source: 'entra',
+          service: 'entra',
+          rawService: 'Core Directory',
+          category: 'RoleManagement',
+          activity: 'Add member to role',
+          actor: 'admin@contoso.com',
+          target: 'Global Reader',
+          result: 'success',
+          ipAddress: '198.51.100.12',
+        },
+        {
+          id: 'purview:demo-2',
+          timestamp: new Date(now - 25 * 60_000).toISOString(),
+          source: 'purview',
+          service: 'exchange',
+          rawService: 'Exchange',
+          category: 'ExchangeAdmin',
+          activity: 'Set-TransportRule',
+          actor: 'secops@contoso.com',
+          target: 'External Warning Banner',
+          result: 'logged',
+          ipAddress: '198.51.100.44',
+        },
+        {
+          id: 'purview:demo-3',
+          timestamp: new Date(now - 55 * 60_000).toISOString(),
+          source: 'purview',
+          service: 'sharepoint',
+          rawService: 'SharePoint',
+          category: 'SharePointSharingOperation',
+          activity: 'AnonymousLinkCreated',
+          actor: 'alex@contoso.com',
+          target: 'https://contoso.sharepoint.com/sites/Finance/Q4.xlsx',
+          result: 'logged',
+          ipAddress: '203.0.113.8',
+        },
+        {
+          id: 'purview:demo-4',
+          timestamp: new Date(now - 90 * 60_000).toISOString(),
+          source: 'purview',
+          service: 'defender',
+          rawService: 'ThreatIntelligence',
+          category: 'Quarantine',
+          activity: 'QuarantineReleaseMessage',
+          actor: 'secops@contoso.com',
+          target: 'invoice@vendor.example',
+          result: 'logged',
+        },
+        {
+          id: 'entra:demo-5',
+          timestamp: new Date(now - 120 * 60_000).toISOString(),
+          source: 'entra',
+          service: 'entra',
+          rawService: 'Conditional Access',
+          category: 'Policy',
+          activity: 'Update conditional access policy',
+          actor: 'admin@contoso.com',
+          target: 'Require MFA for admins',
+          result: 'success',
+        },
+      ],
+    };
+  },
 };

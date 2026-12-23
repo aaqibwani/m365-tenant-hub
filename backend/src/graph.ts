@@ -217,6 +217,11 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       trace?.({ path: safePath(path), keys: Object.keys(out ?? {}) });
       return out as T;
     },
+    async post<T = any>(path: string, body: unknown) {
+      const out = await call(path, {}, 0, body);
+      trace?.({ path: safePath(path), keys: Object.keys(out ?? {}) });
+      return out as T;
+    },
     async report(path: string) {
       const out = parseReportCsv(await (await request(path, { Accept: 'text/csv' })).text());
       trace?.({ path: safePath(path), count: out.length, keys: out[0] ? Object.keys(out[0]) : [] });
