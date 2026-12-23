@@ -1,6 +1,6 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
-import { LayoutDashboard, ScrollText, Sparkles } from 'lucide-react';
+import { Activity, LayoutDashboard, ScrollText } from 'lucide-react';
 import { Fragment, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,6 +25,7 @@ interface OnboardingData {
   tenantStatus: 'pending' | 'active' | 'revoked';
   hasRole: boolean;
   consentUrl: string;
+  tenantName?: string;
 }
 
 function RouteFallback() {
@@ -169,7 +170,7 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
             <span>Overview</span>
           </NavLink>
           <NavLink to="/insights" className={active}>
-            <Sparkles aria-hidden="true" />
+            <Activity aria-hidden="true" />
             <span>Insights</span>
           </NavLink>
           <NavLink to="/audit-log" className={active}>
@@ -205,7 +206,7 @@ function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarnin
         />
 
         {dashboardClient.isDemo && (
-          <div className="demo-banner" role="status">Demo data — illustrative only; not live tenant information.</div>
+          <div className="demo-banner" role="status">Demo mode: showing sample tenant data.</div>
         )}
         {setupWarning && (
           <div className="setup-warning-banner" role="alert">{setupWarning}</div>

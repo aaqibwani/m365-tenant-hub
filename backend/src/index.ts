@@ -117,13 +117,37 @@ app.addHook('preHandler', async (req, reply) => {
   }
 });
 
+// Cached Entra organization display name per tenant (24h TTL, soft fallback).
+const tenantNameCache = new Map<string, { name?: string; expiresAt: number }>();
+async function getTenantName(tid: string): Promise<string | undefined> {
+  const cached = tenantNameCache.get(tid);
+  if (cached && cached.expiresAt > Date.now()) return cached.name;
+  try {
+    const res = await graphFor(tid).get<{ value?: { displayName?: string }[] }>('/organization?$select=displayName');
+    const name = res?.value?.[0]?.displayName?.trim() || undefined;
+    tenantNameCache.set(tid, { name, expiresAt: Date.now() + 24 * 60 * 60_000 });
+    return name;
+  } catch {
+    tenantNameCache.set(tid, { name: undefined, expiresAt: Date.now() + 10 * 60_000 });
+    return undefined;
+  }
+}
+
 // Signed-in users can check setup and obtain the tenant-specific consent link before Hub.Reader is assigned.
 // Microsoft itself requires an authorized tenant administrator to approve the permissions.
-app.get('/api/onboarding', async (req) => ({
-  tenantStatus: req.tenantStatus ?? await touchTenant(req.user.tid),
-  hasRole: req.user.hasRole,
-  consentUrl: await consentUrl(req.user.tid),
-}));
+app.get('/api/onboarding', async (req) => {
+  const tenantStatus = req.tenantStatus ?? await touchTenant(req.user.tid);
+  const [consent, tenantName] = await Promise.all([
+    consentUrl(req.user.tid),
+    tenantStatus === 'active' ? getTenantName(req.user.tid) : Promise.resolve(undefined),
+  ]);
+  return {
+    tenantStatus,
+    hasRole: req.user.hasRole,
+    consentUrl: consent,
+    tenantName,
+  };
+});
 
 // Stored snapshot, or an empty placeholder while the first collection runs.
 const view = (tid: string, service: ServiceKey, snap?: ServiceSnapshot): ServiceSnapshot => ({
@@ -131,7 +155,11 @@ const view = (tid: string, service: ServiceKey, snap?: ServiceSnapshot): Service
   pending: !snap || inflight.has(`${tid}:${service}`),
 });
 
-app.get('/api/me', async (req) => ({ ...req.user, consentUrl: await consentUrl(req.user.tid) }));
+app.get('/api/me', async (req) => ({
+  ...req.user,
+  consentUrl: await consentUrl(req.user.tid),
+  tenantName: await getTenantName(req.user.tid),
+}));
 
 app.get('/api/overview', async (req) => {
   const { tid } = req.user;

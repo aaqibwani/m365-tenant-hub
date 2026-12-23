@@ -1,3 +1,5 @@
+import { useMsal } from '@azure/msal-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import {
   AlertTriangle, CircleSlash, Inbox, LockKeyhole,
@@ -29,7 +31,6 @@ export function StatusChip({ status, s, children }: {
   const value = status ?? s ?? 'in';
   return (
     <span className={`status-chip ${value}`}>
-      <span className="status-dot" />
       {children ?? STATUS_LABEL[value]}
     </span>
   );
@@ -242,21 +243,32 @@ export function DataTable({ t }: { t: DataTable }) {
   );
 }
 
+function fallbackTenantName(username?: string): string {
+  const domain = username?.split('@')[1]?.trim();
+  if (!domain) return 'Tenant';
+  return domain;
+}
+
 export function Header({
   title,
-  desc,
   at,
   onRefresh,
   busy = false,
   refreshDisabled = false,
 }: {
   title: string;
-  desc: string;
+  desc?: string;
   at?: string;
   onRefresh: () => void;
   busy?: boolean;
   refreshDisabled?: boolean;
 }) {
+  const { instance, accounts } = useMsal();
+  const queryClient = useQueryClient();
+  const onboarding = queryClient.getQueryData<{ tenantName?: string }>(['onboarding']);
+  const account = instance.getActiveAccount() ?? accounts[0];
+  const tenantLabel = onboarding?.tenantName || fallbackTenantName(account?.username);
+
   const collected = at ? new Date(at) : null;
   const validDate = collected && !Number.isNaN(collected.getTime());
 
@@ -264,12 +276,11 @@ export function Header({
     <div className="page-header">
       <div>
         <nav className="breadcrumb" aria-label="Breadcrumb">
-          <span>M365 Tenant Hub</span>
+          <span>{tenantLabel}</span>
           <span className="breadcrumb-sep">/</span>
           <span className="breadcrumb-current">{title}</span>
         </nav>
         <h1 className="page-title">{title}</h1>
-        <p className="page-lead">{desc}</p>
       </div>
 
       <div className="page-tools">

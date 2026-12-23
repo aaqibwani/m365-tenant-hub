@@ -1,20 +1,18 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo } from 'react';
 import {
   SERVICES,
   type Kpi,
   type ServiceSnapshot,
 } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, AlertCircle, AlertTriangle, CheckCircle2, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
 import { PostureSummary, serviceStatus } from '../components/Posture';
-import { ServiceLogo, serviceMeta } from '../components/ServiceLogo';
+import { ServiceLogo } from '../components/ServiceLogo';
 import {
-  Header, KPI_TONE, Pill, StatCard, STATUS_LABEL, StatePanel, kpiAnchorId,
+  Header, KPI_TONE, Pill, STATUS_LABEL, StatePanel, kpiAnchorId,
 } from '../components';
-
-type GridFilter = 'all' | 'attention' | 'critical' | 'warning' | 'healthy' | 'collecting';
 
 const label = (key: string) =>
   SERVICES.find((service) => service.key === key)?.label ?? key;
@@ -57,32 +55,6 @@ function compareSnapshots(a: ServiceSnapshot, b: ServiceSnapshot) {
 }
 
 const EMPTY_SNAPS: ServiceSnapshot[] = [];
-const relativeTimeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-function formatRelativeTime(iso?: string) {
-  if (!iso) return null;
-  const then = Date.parse(iso);
-  if (Number.isNaN(then)) return null;
-  const sec = Math.round((then - Date.now()) / 1000);
-  const absSec = Math.abs(sec);
-  if (absSec < 60) return relativeTimeFormatter.format(Math.round(sec), 'second');
-  const min = Math.round(sec / 60);
-  if (Math.abs(min) < 60) return relativeTimeFormatter.format(min, 'minute');
-  const hr = Math.round(min / 60);
-  if (Math.abs(hr) < 48) return relativeTimeFormatter.format(hr, 'hour');
-  return relativeTimeFormatter.format(Math.round(hr / 24), 'day');
-}
-
-function matchesFilter(snapshot: ServiceSnapshot, filter: GridFilter) {
-  if (filter === 'all') return true;
-  const { status, waiting, failed, planned } = snapshotState(snapshot);
-  if (filter === 'collecting') return waiting;
-  if (filter === 'critical') return !waiting && !failed && !planned && status === 'cr';
-  if (filter === 'warning') return !waiting && !failed && !planned && status === 'wn';
-  if (filter === 'healthy') return !waiting && !failed && !planned && status === 'ok';
-  if (filter === 'attention') return failed || (!waiting && !planned && (status === 'cr' || status === 'wn'));
-  return true;
-}
 
 function issueSummary(snapshot: ServiceSnapshot) {
   const indicators = [...snapshot.kpis, ...(snapshot.posture ?? [])];
@@ -102,15 +74,6 @@ function issueSummary(snapshot: ServiceSnapshot) {
 
 export default function Overview() {
   const qc = useQueryClient();
-  const [gridFilter, setGridFilter] = useState<GridFilter>('all');
-  const servicesSectionRef = useRef<HTMLElement>(null);
-
-  const focusServices = (filter: GridFilter) => {
-    setGridFilter(filter);
-    requestAnimationFrame(() => {
-      servicesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  };
 
   const q = useQuery({
     queryKey: ['overview'],
@@ -171,41 +134,15 @@ export default function Overview() {
     return latest;
   }, [snaps]);
 
-  const serviceStats = useMemo(() => {
-    let criticalServices = 0;
-    let warningServices = 0;
-    let healthyServices = 0;
-    let collectingCount = 0;
-    let evaluatedServices = 0;
-
-    for (const snapshot of snaps) {
-      const { status, waiting, failed, planned } = snapshotState(snapshot);
-      if (waiting) collectingCount += 1;
-      if (failed || planned || waiting) continue;
-      evaluatedServices += 1;
-      if (status === 'cr') criticalServices += 1;
-      else if (status === 'wn') warningServices += 1;
-      else if (status === 'ok') healthyServices += 1;
-    }
-
-    return { criticalServices, warningServices, healthyServices, collectingCount, evaluatedServices };
-  }, [snaps]);
-
-  const filteredSnapshots = useMemo(
-    () =>
-      snaps
-        .filter((snapshot) => matchesFilter(snapshot, gridFilter))
-        .sort(compareSnapshots),
-    [snaps, gridFilter],
+  const sortedSnapshots = useMemo(
+    () => [...snaps].sort(compareSnapshots),
+    [snaps],
   );
-
-  const visibleCount = filteredSnapshots.length;
 
   return (
     <div className="dashboard-page">
       <Header
         title="Overview"
-        desc="Monitor the health and configuration of your Microsoft 365 tenant."
         at={collectedAt}
         onRefresh={() => refresh.mutate()}
         busy={refresh.isPending || snaps.some((snapshot) => snapshot.pending)}
@@ -233,26 +170,13 @@ export default function Overview() {
       {!q.error && <PostureSummary snapshots={snaps} />}
 
       {q.isLoading && (
-        <>
-          <div className="stat-grid" aria-hidden>
-            {[0, 1, 2, 3].map((key) => (
-              <article className="card stat-card" key={key}>
-                <div className="skeleton stat-skeleton-icon" />
-                <div className="stat-body">
-                  <div className="skeleton short" />
-                  <div className="skeleton" />
-                </div>
-              </article>
+        <section className="section-block" aria-busy="true" aria-label="Loading services">
+          <div className="job-grid">
+            {SERVICES.map((service) => (
+              <div className="card job-card job-card-skeleton" key={service.key} />
             ))}
           </div>
-          <section className="section-block" aria-busy="true" aria-label="Loading services">
-            <div className="job-grid">
-              {SERVICES.map((service) => (
-                <div className="card job-card job-card-skeleton" key={service.key} />
-              ))}
-            </div>
-          </section>
-        </>
+        </section>
       )}
 
       {q.error && (
@@ -274,93 +198,9 @@ export default function Overview() {
 
       {!q.isLoading && !q.error && (
         <>
-          <section className="stat-grid" aria-label="Tenant summary">
-            <StatCard
-              label="Action needed"
-              value={serviceStats.criticalServices}
-              hint="Services with a critical overall status"
-              tone="tone-danger"
-              icon={<AlertTriangle size={22} />}
-              active={gridFilter === 'critical'}
-              onClick={() => focusServices('critical')}
-            />
-            <StatCard
-              label="Review"
-              value={serviceStats.warningServices}
-              hint="Services with warnings to triage"
-              tone="tone-warning"
-              icon={<AlertCircle size={22} />}
-              active={gridFilter === 'warning'}
-              onClick={() => focusServices('warning')}
-            />
-            <StatCard
-              label="Healthy services"
-              value={serviceStats.healthyServices}
-              hint={`of ${snaps.length} connected workloads`}
-              tone="tone-success"
-              icon={<ShieldCheck size={22} />}
-              active={gridFilter === 'healthy'}
-              onClick={() => focusServices('healthy')}
-            />
-            <StatCard
-              label="Collecting"
-              value={serviceStats.collectingCount}
-              hint="Snapshots still in progress"
-              tone="tone-primary"
-              icon={<LoaderCircle size={22} className={serviceStats.collectingCount ? 'spin' : ''} />}
-              active={gridFilter === 'collecting'}
-              onClick={() => focusServices('collecting')}
-            />
-          </section>
-
-          <section className="section-block" ref={servicesSectionRef} id="overview-services">
-            <div className="section-heading section-heading-wrap">
-              <div>
-                <h2 className="section-title">Microsoft 365 services</h2>
-                <p className="caption">
-                  Sorted with issues first — open a service or a metric for details
-                </p>
-              </div>
-              <div className="section-tools">
-                <div className="filter-chips" role="group" aria-label="Filter services">
-                  <FilterChip
-                    active={gridFilter === 'all'}
-                    onClick={() => setGridFilter('all')}
-                  >
-                    All ({snaps.length})
-                  </FilterChip>
-                  <FilterChip
-                    active={gridFilter === 'attention' || gridFilter === 'critical' || gridFilter === 'warning'}
-                    onClick={() => setGridFilter('attention')}
-                  >
-                    Needs attention
-                  </FilterChip>
-                  <FilterChip
-                    active={gridFilter === 'healthy'}
-                    onClick={() => setGridFilter('healthy')}
-                  >
-                    Healthy
-                  </FilterChip>
-                </div>
-                <span className="caption">{visibleCount} shown</span>
-              </div>
-            </div>
-
-            {filteredSnapshots.length === 0 && snaps.length > 0 && (
-              <StatePanel
-                state="empty"
-                title="No services match this filter"
-                description="Try another filter or show all services."
-                action={
-                  <button type="button" className="button secondary" onClick={() => setGridFilter('all')}>
-                    Show all
-                  </button>
-                }
-              />
-            )}
-
+          <section className="section-block" id="overview-services" aria-label="Microsoft 365 services">
             <div className="job-grid">
-              {filteredSnapshots.map((snapshot) => (
+              {sortedSnapshots.map((snapshot) => (
                 <ServiceJobCard key={snapshot.service} snapshot={snapshot} />
               ))}
             </div>
@@ -377,9 +217,9 @@ export default function Overview() {
           <section className="section-block">
             <div className="section-heading">
               <div>
-                <h2 className="section-title">Prioritized actions</h2>
+                <h2 className="section-title">Open findings</h2>
                 <p className="caption">
-                  Issues ranked by severity across your tenant
+                  Ranked by severity across connected services
                 </p>
               </div>
               <span className="caption">
@@ -392,9 +232,9 @@ export default function Overview() {
                 <div className="all-clear">
                   <CheckCircle2 size={22} />
                   <div>
-                    <strong>No actions require attention</strong>
+                    <strong>All clear</strong>
                     <p className="caption">
-                      No critical or warning findings were reported by the available collectors.
+                      No critical or warning findings from active collectors.
                     </p>
                   </div>
                 </div>
@@ -438,31 +278,8 @@ export default function Overview() {
   );
 }
 
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={`filter-chip${active ? ' active' : ''}`}
-      aria-pressed={active}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
 function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
-  const { unavailable, status, statusLabel, waiting, failed, planned } = snapshotState(snapshot);
-  const { group } = serviceMeta(snapshot.service);
-  const updated = formatRelativeTime(snapshot.collectedAt);
+  const { unavailable, status, statusLabel, waiting, failed } = snapshotState(snapshot);
   const issues = !unavailable ? issueSummary(snapshot) : null;
   const displayKpis: (Kpi | null)[] = unavailable
     ? [null, null, null]
@@ -475,10 +292,9 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
     >
       <div className="job-card-header">
         <Link className="job-card-identity" to={servicePath}>
-          <ServiceLogo service={snapshot.service} size={44} />
+          <ServiceLogo service={snapshot.service} size={34} />
           <div className="job-card-identity-text">
             <h3 className="job-card-title">{label(snapshot.service)}</h3>
-            <p className="job-card-group">{group}</p>
           </div>
         </Link>
         <div className="job-card-status">
@@ -486,25 +302,23 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
         </div>
       </div>
 
-      <div className="job-card-body">
-        {updated && (
-          <p className="job-card-updated">Updated {updated}</p>
-        )}
+      {(issues || unavailable) && (
+        <div className="job-card-body">
+          {issues && (
+            <p className="job-card-issues">{issues}</p>
+          )}
 
-        {issues && (
-          <p className="job-card-issues">{issues}</p>
-        )}
-
-        {unavailable && (
-          <p className="job-card-message">
-            {waiting
-              ? 'Collecting data from Microsoft 365…'
-              : failed
-                ? 'Collection failed. Open the service for details.'
-                : 'A collector is not available yet.'}
-          </p>
-        )}
-      </div>
+          {unavailable && (
+            <p className="job-card-message">
+              {waiting
+                ? 'Collecting data from Microsoft 365…'
+                : failed
+                  ? 'Collection failed. Open the service for details.'
+                  : 'A collector is not available yet.'}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="job-card-metrics">
         {displayKpis.map((kpi, index) => {

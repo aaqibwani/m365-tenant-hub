@@ -39,20 +39,12 @@ export default function SignIn() {
   return (
     <div className="auth-page">
       <aside className="auth-hero" aria-hidden>
-        <div className="auth-hero-shapes">
-          <span className="auth-shape auth-shape-a" />
-          <span className="auth-shape auth-shape-b" />
-          <span className="auth-shape auth-shape-c" />
-          <span className="auth-shape auth-shape-d" />
-        </div>
-        <blockquote className="auth-quote">
-          <p className="auth-quote-kicker">Microsoft 365 visibility</p>
+        <div className="auth-quote">
+          <p className="auth-quote-kicker">M365 Tenant Hub</p>
           <p className="auth-quote-text">
-            Snapshot-based health and configuration across Exchange, Teams, Entra ID,
-            and the rest of your tenant — in one operations workspace.
+            Service health, configuration checks, and audit activity across Exchange, Teams, SharePoint, and Entra ID.
           </p>
-          <footer className="auth-quote-by">M365 Tenant Hub</footer>
-        </blockquote>
+        </div>
       </aside>
 
       <main className="auth-form-panel">
@@ -62,8 +54,8 @@ export default function SignIn() {
             <span className="auth-brand-name">M365 Tenant Hub</span>
           </div>
 
-          <h1 className="auth-title">Welcome back!</h1>
-          <p className="auth-lead">Sign in to continue to M365 Tenant Hub.</p>
+          <h1 className="auth-title">Sign in</h1>
+          <p className="auth-lead">Use your organization&apos;s Microsoft 365 account.</p>
 
           {error && (
             <div className="auth-error" role="alert">
@@ -80,14 +72,10 @@ export default function SignIn() {
             <MicrosoftGlyph />
             {busy ? 'Signing in…' : 'Sign in with Microsoft'}
           </button>
-
-          <p className="auth-hint caption">
-            Use your organization&apos;s Microsoft 365 work or school account.
-          </p>
         </div>
 
         <p className="auth-footer">
-          © {new Date().getFullYear()} M365 Tenant Hub
+          M365 Tenant Hub
         </p>
       </main>
     </div>

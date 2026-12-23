@@ -161,7 +161,7 @@ export default function Onboarding({
                     {copyState === 'copied'
                       ? 'Consent link copied'
                       : copyState === 'failed'
-                        ? 'Copy failed — try again'
+                        ? 'Copy failed, try again'
                         : 'Copy consent link'}
                   </button>
                   <span className="vh" role="status" aria-live="polite">

@@ -150,7 +150,6 @@ export default function AuditLog() {
 
       <Header
         title="Audit log"
-        desc="Combined Entra ID directory audits and Microsoft Purview unified audit logs across workloads."
         at={q.data?.collectedAt}
         onRefresh={() => void handleRefresh()}
         busy={refreshing || q.isFetching}

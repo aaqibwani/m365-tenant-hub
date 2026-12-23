@@ -171,7 +171,6 @@ export default function Insights() {
 
       <Header
         title="Insights"
-        desc="All correlated findings, Graph insights, posture checks, and indicators requiring attention across your Microsoft 365 services."
         at={collectedAt}
         onRefresh={() => refresh.mutate()}
         busy={refresh.isPending || q.isFetching}

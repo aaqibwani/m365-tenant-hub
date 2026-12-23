@@ -1,4 +1,3 @@
-import { Bell, Search } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ColorModeToggle } from './ThemeSwitcher';
 
@@ -57,12 +56,6 @@ export function ShellTopbar({
       <span className="topbar-brand-mobile">M365 Tenant Hub</span>
       <span className="sp" />
       <ColorModeToggle />
-      <button type="button" className="icon-btn" aria-label="Search (coming soon)" disabled title="Search">
-        <Search size={18} aria-hidden="true" />
-      </button>
-      <button type="button" className="icon-btn" aria-label="Notifications" disabled title="Notifications">
-        <Bell size={18} aria-hidden="true" />
-      </button>
 
       <div className="user-menu" ref={rootRef}>
         <button

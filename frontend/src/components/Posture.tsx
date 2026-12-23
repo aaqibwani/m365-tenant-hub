@@ -16,16 +16,16 @@ export function PostureSummary({ snapshots }: { snapshots: ServiceSnapshot[] }) 
   const visible = snapshots.filter(s => s.posture?.length);
   if (!visible.length) return null;
   return (
-    <section className="card posture" aria-label="Configuration and risk insights">
-      <h2>Configuration &amp; risk insights</h2>
-      <p className="caption">Select a service to review Microsoft Graph findings, coverage and next steps.</p>
+    <section className="card posture" aria-label="Configuration checks">
+      <h2>Configuration checks</h2>
+      <p className="caption">Open a service to review Microsoft Graph checks and coverage.</p>
       {visible.map(({ service, posture = [] }) => {
         const reviews = posture.filter(needsReview);
         const unknown = posture.filter(row => row.status === 'in').length;
         return (
           <Link key={service} className="posture-line" to={`/${service}#configuration`}>
             <strong>{SERVICES.find(s => s.key === service)?.label}</strong>
-            <span className="caption">{posture.length} checks{unknown ? ` · ${unknown} inconclusive or informational` : ''}</span>
+            <span className="caption">{posture.length} checks{unknown ? `, ${unknown} informational` : ''}</span>
             <Pill s={reviews.length ? worst(reviews) : unknown ? 'in' : 'ok'}>{reviews.length} to review</Pill>
           </Link>
         );
@@ -51,9 +51,9 @@ export function Posture({ findings }: { findings: PostureFinding[] }) {
     [f.title, f.detail, f.id, ...f.refs, ...f.permissions].join(' ').toLowerCase().includes(query.toLowerCase().trim())
   ).sort((a, b) => rank[a.status] - rank[b.status]);
   return (
-    <section ref={section} className="card posture" id="configuration" aria-label="Configuration and risk insights">
-      <h2>Configuration &amp; risk insights</h2>
-      <p className="caption">Read-only Microsoft Graph observations. Related Maester tests are references, not executed tests.</p>
+    <section ref={section} className="card posture" id="configuration" aria-label="Configuration checks">
+      <h2>Configuration checks</h2>
+      <p className="caption">Read-only Microsoft Graph checks. Related Maester IDs are references, not executed tests.</p>
       {(findings.length > 3 || query || filter !== 'All') && <div className="posture-tools">
         <div className="filter-chips" role="group" aria-label="Filter configuration checks">
           {Object.entries(options).map(([name, items]) => (

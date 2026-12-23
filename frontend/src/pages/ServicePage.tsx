@@ -127,7 +127,6 @@ export default function ServicePage() {
 
       <Header
         title={svc.label}
-        desc="Service health, configuration and operational insights."
         at={snapshot?.collectedAt || undefined}
         onRefresh={() => refresh.mutate(svc.key)}
         busy={refresh.isPending || !!snapshot?.pending}
