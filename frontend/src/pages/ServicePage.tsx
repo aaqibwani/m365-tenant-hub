@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { ACTIVITY_WINDOWS, SERVICES, type ActivityDays, type Kpi } from '@hub/shared';
+import { useEffect, useState } from 'react';
+import { ACTIVITY_WINDOWS, SERVICES, type ActivityDays, type Kpi, type ServiceKey } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { dashboardClient, getConsentInfo } from '../data/client';
+import { safeConsentUrl } from '../msal';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { GraphEvidence } from '../components/GraphEvidence';
 import { Posture, serviceStatus } from '../components/Posture';
@@ -46,6 +47,7 @@ function ServiceOverview({ metrics }: { metrics: Kpi[] }) {
 
 export default function ServicePage() {
   const { key = '' } = useParams();
+  const { hash } = useLocation();
   const svc = SERVICES.find((service) => service.key === key);
   const qc = useQueryClient();
 
@@ -60,15 +62,26 @@ export default function ServicePage() {
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => getConsentInfo(),
-    enabled: !!svc,
+    enabled: !!svc && !!q.data?.error,
   });
 
   const refresh = useMutation({
-    mutationFn: () => dashboardClient.refreshService(svc!.key),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['service', key] });
+    mutationFn: (serviceKey: ServiceKey) => dashboardClient.refreshService(serviceKey),
+    onSuccess: (_data, serviceKey) => {
+      qc.invalidateQueries({ queryKey: ['service', serviceKey] });
     },
   });
+  const { reset: resetRefresh } = refresh;
+
+  useEffect(() => {
+    resetRefresh();
+  }, [key, resetRefresh]);
+
+  useEffect(() => {
+    if (!hash.startsWith('#kpi-') || q.isLoading || !q.data) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.scrollIntoView({ block: 'start' });
+  }, [hash, q.isLoading, q.data]);
 
   if (!svc) {
     return (
@@ -85,6 +98,7 @@ export default function ServicePage() {
   const overview = snapshot?.kpis.filter(k => k.overview) ?? [];
   const indicators = snapshot?.kpis.filter(k => !k.overview) ?? [];
   const waiting = !!snapshot?.pending && !snapshot.kpis.length;
+  const consentUrl = safeConsentUrl(me.data?.consentUrl);
   const status = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
       ? 'in'
@@ -94,14 +108,14 @@ export default function ServicePage() {
   return (
     <div className="dashboard-page">
       <Link className="back-link" to="/">
-        <ArrowLeft size={16} /> Overview
+        <ArrowLeft size={16} aria-hidden="true" /> Overview
       </Link>
 
       <Header
         title={svc.label}
         desc="Service health, configuration and operational insights."
         at={snapshot?.collectedAt || undefined}
-        onRefresh={() => refresh.mutate()}
+        onRefresh={() => refresh.mutate(svc.key)}
         busy={refresh.isPending || !!snapshot?.pending}
       />
 
@@ -147,14 +161,14 @@ export default function ServicePage() {
           title="Collection failed"
           description={snapshot.error}
           action={
-            me.data?.consentUrl ? (
+            consentUrl ? (
               <a
                 className="button secondary"
-                href={me.data.consentUrl}
+                href={consentUrl}
                 target="_blank"
                 rel="noreferrer"
               >
-                Review admin consent <ExternalLink size={15} />
+                Review admin consent <ExternalLink size={15} aria-hidden="true" />
               </a>
             ) : undefined
           }
@@ -165,7 +179,7 @@ export default function ServicePage() {
         <StatePanel
           state="unsupported"
           title="Collector not implemented"
-          description={`There is no data collector for ${svc.label} yet. A collector can be added in backend/src/collectors.`}
+          description={`There is no data collector for ${svc.label} yet.`}
         />
       )}
 
@@ -218,7 +232,7 @@ export default function ServicePage() {
 
               <div className="data-table-grid">
                 {snapshot.tables.map((table) => (
-                  <Table key={table.title} t={table} />
+                  <Table key={`${svc.key}-${table.title}`} t={table} />
                 ))}
               </div>
             </section>

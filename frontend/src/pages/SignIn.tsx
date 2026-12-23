@@ -26,7 +26,11 @@ export default function SignIn() {
       const result = await instance.loginPopup({ scopes: apiScopes });
       instance.setActiveAccount(result.account);
     } catch (e) {
-      setError((e as Error).message || 'Sign-in failed.');
+      if ((e as { errorCode?: string })?.errorCode === 'user_cancelled') {
+        setError('');
+        return;
+      }
+      setError((e as Error)?.message || 'Sign-in failed.');
     } finally {
       setBusy(false);
     }

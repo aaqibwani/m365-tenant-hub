@@ -1,10 +1,29 @@
+import { InteractionRequiredAuthError } from '@azure/msal-browser';
 import { apiScopes, msal } from './msal';
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+let interactiveTokenPromise: Promise<string> | null = null;
+
+async function getAccessToken(): Promise<string> {
   const account = msal.getActiveAccount() ?? msal.getAllAccounts()[0];
-  const { accessToken } = await msal
-    .acquireTokenSilent({ scopes: apiScopes, account })
-    .catch(() => msal.acquireTokenPopup({ scopes: apiScopes }));
+  try {
+    const { accessToken } = await msal.acquireTokenSilent({ scopes: apiScopes, account });
+    return accessToken;
+  } catch (err) {
+    if (!(err instanceof InteractionRequiredAuthError)) throw err;
+    if (!interactiveTokenPromise) {
+      interactiveTokenPromise = msal
+        .acquireTokenPopup({ scopes: apiScopes, account })
+        .then((res) => res.accessToken)
+        .finally(() => {
+          interactiveTokenPromise = null;
+        });
+    }
+    return interactiveTokenPromise;
+  }
+}
+
+export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const accessToken = await getAccessToken();
   const apiBase = import.meta.env.DEV
     ? ''
     : (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
@@ -17,9 +36,15 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     });
   } catch {
     throw new Error(
-      'Could not reach the API. On Render free tier the service may be waking up—wait a minute, open /healthz, then try again.',
+      'Could not reach the API. The service may be temporarily unavailable—wait a moment and try again.',
     );
   }
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? res.statusText);
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    const message = typeof payload?.error === 'string' && payload.error.trim()
+      ? payload.error
+      : res.statusText || `Request failed (${res.status})`;
+    throw new Error(message);
+  }
   return res.json() as Promise<T>;
 }

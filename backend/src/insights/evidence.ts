@@ -30,7 +30,7 @@ export async function measure(tid: string, id: Id, run: () => Promise<InsightRes
     const message = err instanceof Error ? err.message : '';
     const denied = /^Graph 40[13]/.test(message);
     return [unavailable(id, denied ? 'Verify application consent and licensing.' : 'Check collection and retry.',
-      /pagination|continuation|Incomplete Graph|Graph 429|Graph 503/.test(message))];
+      /pagination|continuation|Incomplete Graph|Graph 429|Graph 50[234]|Graph retry deferred/.test(message))];
   }
 }
 

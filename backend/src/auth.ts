@@ -14,6 +14,8 @@ export const canTrace = (user: User) =>
 const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Multitenant validation: the issuer differs per tenant, so it is checked against the token's own tid.
 // Onboarding validates the same signed API token but does not require Hub.Reader.
 // All data endpoints continue to require the app role.
@@ -22,12 +24,23 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   if (!token) throw fail(401, 'Missing bearer token');
 
   const { payload } = await jwtVerify(token, keys, {
+    algorithms: ['RS256'],
     audience: [cfg.CLIENT_ID, `api://${cfg.CLIENT_ID}`],
-  }).catch(() => {
+  }).catch((e: { code?: string }) => {
+    const code = e?.code ?? '';
+    if (code.startsWith('ERR_JWT') || code.startsWith('ERR_JWS') || code.startsWith('ERR_JWKS_NO_MATCHING_KEY') || code === 'ERR_JOSE_NOT_SUPPORTED') {
+      throw fail(401, 'Invalid token');
+    }
+    if (code === 'ERR_JWKS_TIMEOUT' || code === 'ERR_JWKS_MULTIPLE_MATCHING_KEYS' || (e instanceof TypeError)) {
+      console.error('JWKS verification unavailable', code || (e as Error).name);
+      throw fail(503, 'Authentication service temporarily unavailable');
+    }
     throw fail(401, 'Invalid token');
   });
 
-  const tid = String(payload.tid);
+  const rawTid = typeof payload.tid === 'string' ? payload.tid : '';
+  if (!UUID_RE.test(rawTid)) throw fail(401, 'Invalid tenant claim');
+  const tid = rawTid.toLowerCase();
   const expectedIssuer =
     payload.ver === '1.0'
       ? `https://sts.windows.net/${tid}/`
@@ -35,7 +48,7 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
         ? `https://login.microsoftonline.com/${tid}/v2.0`
         : null;
 
-  if (!expectedIssuer || payload.iss !== expectedIssuer) {
+  if (!expectedIssuer || payload.iss?.toLowerCase() !== expectedIssuer) {
     throw fail(401, 'Unexpected issuer');
   }
   if (cfg.ALLOWED_TENANTS.length && !cfg.ALLOWED_TENANTS.includes(tid)) throw fail(403, 'Tenant is not onboarded');
@@ -44,9 +57,10 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   const hasRole = !cfg.REQUIRED_ROLE || roles.includes(cfg.REQUIRED_ROLE);
   if (requireRole && !hasRole) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
 
+  const traceBaseRole = cfg.REQUIRED_ROLE || 'Hub.Reader';
   return {
     tid, name: String(payload.preferred_username ?? payload.name ?? ''), hasRole,
-    ...(roles.includes('Hub.TraceReader') && roles.includes('Hub.Reader') ? { hasTraceRole: true } : {}),
+    ...(roles.includes('Hub.TraceReader') && roles.includes(traceBaseRole) ? { hasTraceRole: true } : {}),
   };
 };
 

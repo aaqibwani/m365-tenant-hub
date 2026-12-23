@@ -12,7 +12,13 @@ interface Row {
   last?: string;
 }
 
-const total = (rows: Row[]) => rows.reduce((sum, r) => sum + r.used, 0);
+const total = (rows: Row[]) => rows.reduce((sum, r) => sum + (Number.isFinite(r.used) && r.used >= 0 ? r.used : 0), 0);
+
+function isStaleReport(rows: any[]): boolean {
+  const refresh = rows.find((r) => typeof r?.reportRefreshDate === 'string')?.reportRefreshDate;
+  if (!refresh) return false;
+  return daysSince(refresh) > 3;
+}
 
 // Graph usage reports share one shape, so one factory covers mailboxes, sites and OneDrive accounts.
 const usage =
@@ -25,11 +31,11 @@ const usage =
     const findings = service ? await measure(tid, id, async () => source?.length
       ? capacity(tid, service, source)
       : unavailable(id, 'Verify Reports.Read.All and the report refresh.')) : [];
-    if (!source?.length || findings[0]?.evidence.state === 'delayed') {
+    if (!source?.length || findings[0]?.evidence.state === 'delayed' || (!findings.length && isStaleReport(source))) {
       return { findings, kpis: [...inventory, na(`${noun} usage`, 'No current report rows. Verify Reports.Read.All and report availability.')], tables: [] };
     }
     const rows = source
-      .filter((x) => !x.isDeleted)
+      .filter((x) => x.isDeleted === false)
       .map(map);
     const measured = rows.filter((r) => Number.isFinite(r.used) && r.used >= 0 && Number.isFinite(r.quota) && r.quota > 0);
     const near = measured

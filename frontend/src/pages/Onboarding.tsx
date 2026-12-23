@@ -1,5 +1,7 @@
-import { Check, Copy, ExternalLink, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Check, Copy, ExternalLink, LockKeyhole, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from '../components/BrandMark';
+import { safeConsentUrl } from '../msal';
 
 interface OnboardingData {
   tenantStatus: 'pending' | 'active' | 'revoked';
@@ -30,11 +32,27 @@ export default function Onboarding({
   const revoked = setup.tenantStatus === 'revoked';
   const hasRole = setup.hasRole;
   const ready = connected && hasRole;
+  const validConsentUrl = safeConsentUrl(setup.consentUrl);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<number>();
+
+  useEffect(() => () => {
+    window.clearTimeout(copyTimerRef.current);
+  }, []);
 
   const copyConsentLink = async () => {
-    if (setup.consentUrl) {
-      await navigator.clipboard.writeText(setup.consentUrl);
+    if (!validConsentUrl) {
+      setCopyState('failed');
+      return;
     }
+    window.clearTimeout(copyTimerRef.current);
+    try {
+      await navigator.clipboard.writeText(validConsentUrl);
+      setCopyState('copied');
+    } catch {
+      setCopyState('failed');
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopyState('idle'), 2500);
   };
 
   const steps = [
@@ -105,13 +123,20 @@ export default function Onboarding({
                   M365 Tenant Hub can collect organization data.
                 </p>
 
-                <a
-                  className="button primary"
-                  href={setup.consentUrl}
-                >
-                  Continue to Microsoft admin consent
-                  <ExternalLink size={15} />
-                </a>
+                {validConsentUrl ? (
+                  <a
+                    className="button primary"
+                    href={validConsentUrl}
+                  >
+                    Continue to Microsoft admin consent
+                    <ExternalLink size={15} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <div className="state-panel failed" role="alert">
+                    <b>Invalid consent link</b>
+                    <p>The admin consent link could not be verified. Contact your application administrator.</p>
+                  </div>
+                )}
 
                 <p className="caption">
                   You will return to M365 Tenant Hub after Microsoft processes
@@ -130,10 +155,22 @@ export default function Onboarding({
                     className="button"
                     type="button"
                     onClick={copyConsentLink}
+                    disabled={!validConsentUrl}
                   >
-                    <Copy size={14} />
-                    Copy consent link
+                    {copyState === 'copied' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    {copyState === 'copied'
+                      ? 'Consent link copied'
+                      : copyState === 'failed'
+                        ? 'Copy failed — try again'
+                        : 'Copy consent link'}
                   </button>
+                  <span className="vh" role="status" aria-live="polite">
+                    {copyState === 'copied'
+                      ? 'Consent link copied to clipboard.'
+                      : copyState === 'failed'
+                        ? 'Could not copy consent link.'
+                        : ''}
+                  </span>
                 </div>
               </>
             ) : !hasRole ? (

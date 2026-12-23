@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
-  AlertTriangle, CheckCircle2, CircleSlash, Inbox, LockKeyhole,
+  AlertTriangle, CircleSlash, Inbox, LockKeyhole,
   RefreshCw, Search,
 } from 'lucide-react';
 import type { DataTable, Kpi, Status } from '@hub/shared';
@@ -248,12 +248,14 @@ export function Header({
   at,
   onRefresh,
   busy = false,
+  refreshDisabled = false,
 }: {
   title: string;
   desc: string;
   at?: string;
   onRefresh: () => void;
   busy?: boolean;
+  refreshDisabled?: boolean;
 }) {
   const collected = at ? new Date(at) : null;
   const validDate = collected && !Number.isNaN(collected.getTime());
@@ -280,9 +282,9 @@ export function Header({
           type="button"
           className="button primary"
           onClick={onRefresh}
-          disabled={busy}
+          disabled={busy || refreshDisabled}
         >
-          <RefreshCw size={16} className={busy ? 'spin' : ''} />
+          <RefreshCw size={16} className={busy ? 'spin' : ''} aria-hidden="true" />
           {busy ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>

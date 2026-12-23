@@ -10,46 +10,80 @@ import { present } from './insights/evidence';
 import { collectAndStore, collectTenant, inflight, refreshWait, startScheduler } from './scheduler';
 import { correlateInsights } from './insights/correlate';
 import { lookupUser } from './insights/userLookup';
-import { latest, latestAll, migrate, pool, registerTenant, touchTenant } from './store';
+import { z } from 'zod';
+import { latest, latestAll, migrate, pool, registerTenant, touchTenant, type TenantStatus } from './store';
 
 declare module 'fastify' {
   interface FastifyRequest {
     user: User;
+    tenantStatus?: TenantStatus;
   }
+}
+
+if (!cfg.CLIENT_SECRET && !cfg.CLIENT_CERT_PATH) {
+  throw new Error('Configure CLIENT_SECRET or CLIENT_CERT_PATH before starting the API.');
 }
 
 await migrate();
 const app = Fastify({ logger: true });
+const allowedOrigins = [
+  cfg.FRONTEND_URL,
+  ...(cfg.CORS_ORIGINS ?? '').split(',').map((value) => value.trim().replace(/\/+$/, '')).filter(Boolean),
+];
 await app.register(cors, {
   origin: (origin, callback) => {
-    const allowed = [
-      cfg.FRONTEND_URL,
-      ...(cfg.CORS_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean),
-    ];
-    callback(null, !origin || allowed.includes(origin));
+    callback(null, !origin || allowedOrigins.includes(origin));
   },
 });
 
+app.setErrorHandler((err, req, reply) => {
+  const error = err as { status?: number; statusCode?: number; message?: string };
+  const status = error?.status ?? error?.statusCode ?? 500;
+  if (status >= 500) {
+    req.log.error({ err: error?.message ?? String(err), route: req.routeOptions?.url }, 'Unhandled request error');
+    return reply.code(status).send({ error: 'Internal server error' });
+  }
+  return reply.code(status).send({ error: error?.message ?? 'Request failed' });
+});
+
 const secret = new TextEncoder().encode(cfg.STATE_SECRET);
+const STATE_ISSUER = 'm365-tenant-hub';
+const STATE_AUDIENCE = 'consent-callback';
+const uuidSchema = z.string().uuid();
 
 // The signed state proves this consent link was issued by us for that tenant.
-const consentUrl = async (tid: string) => {
-  const state = await new SignJWT({ tid }).setProtectedHeader({ alg: 'HS256' }).setExpirationTime('30m').sign(secret);
+const consentUrl = async (rawTid: string) => {
+  const tid = uuidSchema.parse(rawTid).toLowerCase();
+  const state = await new SignJWT({ tid })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer(STATE_ISSUER)
+    .setAudience(STATE_AUDIENCE)
+    .setExpirationTime('30m')
+    .sign(secret);
   const redirect = encodeURIComponent(`${cfg.BACKEND_URL}/api/consent/callback`);
   return `https://login.microsoftonline.com/${tid}/adminconsent?client_id=${cfg.CLIENT_ID}&redirect_uri=${redirect}&state=${state}`;
 };
 
 // Entra redirects the admin's browser here after consent; there is no bearer token on this request.
 app.get('/api/consent/callback', async (req, reply) => {
-  const q = req.query as Record<string, string>;
+  const q = req.query as Record<string, unknown>;
+  const state = typeof q.state === 'string' ? q.state : '';
+  const tenant = typeof q.tenant === 'string' ? q.tenant.toLowerCase() : '';
+  const adminConsent = typeof q.admin_consent === 'string' ? q.admin_consent.toLowerCase() : '';
   const done = (result: string) => reply.redirect(`${cfg.FRONTEND_URL}/?consent=${result}`);
   try {
-    const { payload } = await jwtVerify(q.state ?? '', secret);
-    if (payload.tid !== q.tenant || String(q.admin_consent).toLowerCase() !== 'true') return done('failed');
-    await registerTenant(String(payload.tid), 'active');
-    void collectTenant(String(payload.tid));
-    return done('granted');
-  } catch {
+    const { payload } = await jwtVerify(state, secret, {
+      algorithms: ['HS256'],
+      issuer: STATE_ISSUER,
+      audience: STATE_AUDIENCE,
+    });
+    const tid = typeof payload.tid === 'string' ? payload.tid.toLowerCase() : '';
+    if (!uuidSchema.safeParse(tid).success || tid !== tenant || adminConsent !== 'true') return done('failed');
+    const activated = await registerTenant(tid, 'active');
+    if (activated) void collectTenant(tid);
+    return done(activated ? 'granted' : 'failed');
+  } catch (e) {
+    req.log.warn({ err: e instanceof Error ? e.name : 'UnknownError' }, 'Consent callback failed');
     return done('failed');
   }
 });
@@ -60,24 +94,32 @@ app.get('/healthz', async () => {
 });
 
 app.addHook('preHandler', async (req, reply) => {
-  if (!req.url.startsWith('/api/') || req.url.startsWith('/api/consent/')) return;
-  const onboarding = req.url.split('?')[0] === '/api/onboarding';
+  const routeUrl = req.routeOptions?.url ?? '';
+  if (!routeUrl.startsWith('/api/') || routeUrl.startsWith('/api/consent/')) return;
+  reply.header('Cache-Control', 'private, no-store');
+  const onboarding = routeUrl === '/api/onboarding';
   try {
     req.user = await authenticate(req.headers.authorization, !onboarding);
     const status = await touchTenant(req.user.tid);
+    req.tenantStatus = status;
     if (status === 'revoked') throw Object.assign(new Error('Access for this tenant has been revoked'), { status: 403 });
     if (!onboarding && status !== 'active') {
       throw Object.assign(new Error('Your organization has not connected M365 Tenant Hub yet. Ask a tenant administrator to complete setup.'), { status: 403 });
     }
   } catch (e) {
-    return reply.code((e as { status?: number }).status ?? 500).send({ error: (e as Error).message });
+    const status = (e as { status?: number }).status ?? 500;
+    if (status >= 500) {
+      req.log.error({ err: (e as Error).message, route: routeUrl }, 'Auth/tenant preHandler failed');
+      return reply.code(status).send({ error: status === 503 ? (e as Error).message : 'Internal server error' });
+    }
+    return reply.code(status).send({ error: (e as Error).message });
   }
 });
 
 // Signed-in users can check setup and obtain the tenant-specific consent link before Hub.Reader is assigned.
 // Microsoft itself requires an authorized tenant administrator to approve the permissions.
 app.get('/api/onboarding', async (req) => ({
-  tenantStatus: await touchTenant(req.user.tid),
+  tenantStatus: req.tenantStatus ?? await touchTenant(req.user.tid),
   hasRole: req.user.hasRole,
   consentUrl: await consentUrl(req.user.tid),
 }));
@@ -104,7 +146,6 @@ app.get('/api/overview', async (req) => {
 });
 
 app.post('/api/delivery', { bodyLimit: 2048 }, async (req, reply) => {
-  reply.header('Cache-Control', 'private, no-store');
   if (!canTrace(req.user)) return reply.code(403).send({ error: 'Delivery lookup is not authorized.' });
   const parsed = deliveryInput.safeParse(req.body);
   if (!parsed.success) {
@@ -117,15 +158,15 @@ app.post('/api/delivery', { bodyLimit: 2048 }, async (req, reply) => {
 });
 
 app.get<{ Params: { upn: string } }>('/api/users/:upn', async (req, reply) => {
-  const upn = decodeURIComponent(req.params.upn).trim();
+  const upn = req.params.upn.trim();
   if (!upn || upn.length > 320) return reply.code(400).send({ error: 'Invalid user principal name' });
   const snapshots = (await latestAll(req.user.tid)).map(s => present(s, req.user.tid));
   return { upn, hits: lookupUser(upn, snapshots) };
 });
 
-app.get<{ Params: { key: ServiceKey } }>('/api/services/:key', async (req, reply) => {
+app.get<{ Params: { key: string } }>('/api/services/:key', async (req, reply) => {
   const { tid } = req.user;
-  const { key } = req.params;
+  const key = req.params.key as ServiceKey;
   if (!SERVICES.some((s) => s.key === key)) return reply.code(404).send({ error: 'Unknown service' });
   const snap = await latest(tid, key);
   if (!snap) void collectAndStore(tid, key);
@@ -134,20 +175,38 @@ app.get<{ Params: { key: ServiceKey } }>('/api/services/:key', async (req, reply
 
 app.post('/api/refresh', async (req, reply) => {
   const wait = refreshWait(`${req.user.tid}:all`);
-  if (wait) return reply.code(429).send({ error: `Refresh is limited, try again in ${wait}s` });
+  if (wait) return reply.header('Retry-After', String(wait)).code(429).send({ error: `Refresh is limited, try again in ${wait}s` });
   void collectTenant(req.user.tid);
   return reply.code(202).send({ started: true });
 });
 
-app.post<{ Params: { key: ServiceKey } }>('/api/services/:key/refresh', async (req, reply) => {
+app.post<{ Params: { key: string } }>('/api/services/:key/refresh', async (req, reply) => {
   const { tid } = req.user;
-  const { key } = req.params;
+  const key = req.params.key as ServiceKey;
   if (!SERVICES.some((s) => s.key === key)) return reply.code(404).send({ error: 'Unknown service' });
   const wait = refreshWait(`${tid}:${key}`);
-  if (wait) return reply.code(429).send({ error: `Refresh is limited, try again in ${wait}s` });
+  if (wait) return reply.header('Retry-After', String(wait)).code(429).send({ error: `Refresh is limited, try again in ${wait}s` });
   void collectAndStore(tid, key);
   return reply.code(202).send({ started: true });
 });
 
-startScheduler();
 await app.listen({ port: cfg.PORT, host: '0.0.0.0' });
+const stopScheduler = startScheduler();
+
+let shuttingDown = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    app.log.info({ signal }, 'Shutting down gracefully');
+    try {
+      await stopScheduler();
+      await app.close();
+      await pool.end();
+      process.exit(0);
+    } catch (e) {
+      app.log.error({ err: (e as Error).message }, 'Shutdown error');
+      process.exit(1);
+    }
+  });
+}

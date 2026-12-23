@@ -1,19 +1,21 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
 import { LayoutDashboard, UserSearch } from 'lucide-react';
-import { Fragment, type ReactNode } from 'react';
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Fragment, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
+import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { dashboardClient } from './data/client';
 import { BrandMark } from './components/BrandMark';
 import { ServiceLogo } from './components/ServiceLogo';
 import { ShellTopbar } from './components/ShellTopbar';
-import Overview from './pages/Overview';
-import Onboarding from './pages/Onboarding';
-import ServicePage from './pages/ServicePage';
+import { StatePanel } from './components';
 import SignIn from './pages/SignIn';
-import UserLookup from './pages/UserLookup';
+
+const Overview = lazy(() => import('./pages/Overview'));
+const Onboarding = lazy(() => import('./pages/Onboarding'));
+const ServicePage = lazy(() => import('./pages/ServicePage'));
+const UserLookup = lazy(() => import('./pages/UserLookup'));
 
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
@@ -24,9 +26,14 @@ interface OnboardingData {
   consentUrl: string;
 }
 
-function TenantGate({ children }: { children: ReactNode }) {
+function RouteFallback() {
+  return <StatePanel state="loading" />;
+}
+
+function TenantGate({ children }: { children: (props: { onSignOut: () => void; setupWarning?: string }) => ReactNode }) {
   const { instance, accounts } = useMsal();
-  const location = useLocation();
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const setupQuery = useQuery({
     queryKey: ['onboarding'],
@@ -36,9 +43,35 @@ function TenantGate({ children }: { children: ReactNode }) {
   });
 
   const account = instance.getActiveAccount() ?? accounts[0];
-  const consentFailed = new URLSearchParams(location.search).get('consent') === 'failed';
+  const consentParam = searchParams.get('consent');
+  const consentFailed = consentParam === 'failed';
 
-  const signOut = () => instance.logoutPopup({ account });
+  const clearConsentParam = useCallback(() => {
+    setSearchParams((prev) => {
+      if (!prev.has('consent')) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete('consent');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  useEffect(() => {
+    const setup = setupQuery.data;
+    if (!setup || !consentParam) return;
+    if (
+      (consentParam === 'granted' && setup.tenantStatus === 'active') ||
+      (consentParam === 'failed' && setup.tenantStatus === 'active' && setup.hasRole)
+    ) {
+      clearConsentParam();
+    }
+  }, [consentParam, setupQuery.data, clearConsentParam]);
+
+  const signOut = useCallback(() => {
+    queryClient.clear();
+    void instance.logoutPopup({ account }).catch(() => {
+      // Ignore popup cancellation or transient sign-out errors.
+    });
+  }, [instance, account, queryClient]);
 
   if (setupQuery.isLoading) {
     return (
@@ -51,7 +84,7 @@ function TenantGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (setupQuery.error || !setupQuery.data) {
+  if (!setupQuery.data) {
     return (
       <main className="main">
         <section className="card err" role="alert">
@@ -75,22 +108,48 @@ function TenantGate({ children }: { children: ReactNode }) {
 
   if (setup.tenantStatus !== 'active' || !setup.hasRole) {
     return (
-      <Onboarding
-        setup={setup}
-        accountName={account?.name ?? undefined}
-        accountUsername={account?.username}
-        onRefresh={() => { void setupQuery.refetch(); }}
-        onSignOut={signOut}
-        busy={setupQuery.isFetching}
-        error={consentFailed ? 'Microsoft did not complete the admin consent process. Ask an administrator to review the request and try again.' : undefined}
-      />
+      <Suspense fallback={<main className="main"><RouteFallback /></main>}>
+        <Onboarding
+          setup={setup}
+          accountName={account?.name ?? undefined}
+          accountUsername={account?.username}
+          onRefresh={() => {
+            if (consentFailed) clearConsentParam();
+            void setupQuery.refetch();
+          }}
+          onSignOut={signOut}
+          busy={setupQuery.isFetching}
+          error={
+            consentFailed
+              ? 'Microsoft did not complete the admin consent process. Ask an administrator to review the request and try again.'
+              : setupQuery.error
+                ? (setupQuery.error as Error).message
+                : undefined
+          }
+        />
+      </Suspense>
     );
   }
 
-  return <>{children}</>;
+  const setupWarning = setupQuery.error
+    ? 'Could not refresh organization setup status. Showing your last verified session.'
+    : undefined;
+
+  return <>{children({ onSignOut: signOut, setupWarning })}</>;
 }
 
-function Shell() {
+function NotFound() {
+  return (
+    <StatePanel
+      state="empty"
+      title="Page not found"
+      description="The requested page does not exist."
+      action={<Link className="text-link" to="/">Back to overview</Link>}
+    />
+  );
+}
+
+function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarning?: string }) {
   const { instance, accounts } = useMsal();
   const account = instance.getActiveAccount() ?? accounts[0];
 
@@ -108,11 +167,11 @@ function Shell() {
         <nav className="nav" aria-label="Services">
           <div className="lbl">Main</div>
           <NavLink to="/" end className={active}>
-            <LayoutDashboard />
+            <LayoutDashboard aria-hidden="true" />
             <span>Overview</span>
           </NavLink>
           <NavLink to="/lookup" className={active}>
-            <UserSearch />
+            <UserSearch aria-hidden="true" />
             <span>User lookup</span>
           </NavLink>
 
@@ -125,7 +184,7 @@ function Shell() {
                   to={`/${service.key}`}
                   className={active}
                 >
-                  <span className="nav-service-logo" aria-hidden>
+                  <span className="nav-service-logo" aria-hidden="true">
                     <ServiceLogo service={service.key} size={20} />
                   </span>
                   <span>{service.label}</span>
@@ -145,18 +204,24 @@ function Shell() {
         <ShellTopbar
           displayName={account?.name}
           username={account?.username}
-          onSignOut={() => instance.logoutPopup({ account })}
+          onSignOut={onSignOut}
         />
 
         {dashboardClient.isDemo && (
           <div className="demo-banner" role="status">Demo data — illustrative only; not live tenant information.</div>
         )}
+        {setupWarning && (
+          <div className="setup-warning-banner" role="alert">{setupWarning}</div>
+        )}
         <main className="main">
-          <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/lookup" element={<UserLookup />} />
-            <Route path="/:key" element={<ServicePage />} />
-          </Routes>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/" element={<Overview />} />
+              <Route path="/lookup" element={<UserLookup />} />
+              <Route path="/:key" element={<ServicePage />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
     </div>
@@ -172,7 +237,9 @@ export default function App() {
 
       <AuthenticatedTemplate>
         <TenantGate>
-          <Shell />
+          {({ onSignOut, setupWarning }) => (
+            <Shell onSignOut={onSignOut} setupWarning={setupWarning} />
+          )}
         </TenantGate>
       </AuthenticatedTemplate>
     </>

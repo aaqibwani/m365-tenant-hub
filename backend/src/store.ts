@@ -1,23 +1,48 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ServiceKey, ServiceSnapshot } from '@hub/shared';
 import pg from 'pg';
 import { cfg } from './config';
 
 export type TenantStatus = 'pending' | 'active' | 'revoked';
 
-export const pool = new pg.Pool({ connectionString: cfg.DATABASE_URL });
+const MIGRATE_LOCK_ID = 4241;
+
+export const pool = new pg.Pool({
+  connectionString: cfg.DATABASE_URL,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 30_000,
+});
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error', err.message);
+});
+
+function migrationsDir() {
+  const local = resolve(dirname(fileURLToPath(import.meta.url)), '../migrations');
+  if (existsSync(local)) return local;
+  return resolve(process.cwd(), 'migrations');
+}
 
 // Migrations are idempotent SQL files applied in name order. They run as the owner role
 // (MIGRATE_DATABASE_URL) because the app's own role should not be able to change the schema.
 export async function migrate() {
-  const owner = new pg.Pool({ connectionString: cfg.MIGRATE_DATABASE_URL ?? cfg.DATABASE_URL });
+  const owner = new pg.Pool({ connectionString: cfg.MIGRATE_DATABASE_URL ?? cfg.DATABASE_URL, connectionTimeoutMillis: 10_000 });
+  const client = await owner.connect();
   try {
-    const dir = resolve(process.cwd(), 'migrations');
+    await client.query('select pg_advisory_lock($1)', [MIGRATE_LOCK_ID]);
+    const dir = migrationsDir();
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
-      await owner.query(readFileSync(resolve(dir, file), 'utf8'));
+      await client.query(readFileSync(resolve(dir, file), 'utf8'));
     }
   } finally {
+    let releaseErr: Error | undefined;
+    try {
+      await client.query('select pg_advisory_unlock($1)', [MIGRATE_LOCK_ID]);
+    } catch (e) {
+      releaseErr = e as Error;
+    }
+    client.release(releaseErr);
     await owner.end();
   }
 }
@@ -25,6 +50,7 @@ export async function migrate() {
 // Snapshot queries run in a transaction that sets the tenant, which the row-level security policy reads.
 export async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
+  let broken: Error | undefined;
   try {
     await c.query('begin');
     await c.query("select set_config('app.tenant_id', $1, true)", [tid]);
@@ -32,10 +58,14 @@ export async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promi
     await c.query('commit');
     return out;
   } catch (e) {
-    await c.query('rollback');
+    try {
+      await c.query('rollback');
+    } catch (rollbackErr) {
+      broken = rollbackErr as Error;
+    }
     throw e;
   } finally {
-    c.release();
+    c.release(broken);
   }
 }
 
@@ -80,27 +110,43 @@ export async function touchTenant(tid: string): Promise<TenantStatus> {
      union all select status, consent_verified from tenants where tenant_id = $1 limit 1`,
     [tid],
   );
+  if (!r.rows.length) return 'pending';
   if (r.rows[0].status === 'revoked') return 'revoked';
   return r.rows[0].consent_verified ? r.rows[0].status : 'pending';
 }
 
 // Consent upgrades a tenant to active but never undoes an operator's revocation.
-export const registerTenant = (tid: string, status: TenantStatus) =>
-  pool.query(
+// Returns true if the tenant is active and verified after this call.
+export async function registerTenant(tid: string, status: TenantStatus): Promise<boolean> {
+  const r = await pool.query(
     `insert into tenants (tenant_id, status, consented_at, consent_verified) values ($1, $2, now(), true)
      on conflict (tenant_id) do update set
        status = case when tenants.status = 'revoked' then 'revoked' else excluded.status end,
        consented_at = coalesce(tenants.consented_at, excluded.consented_at),
-       consent_verified = case when tenants.status = 'revoked' then tenants.consent_verified else true end`,
+       consent_verified = case when tenants.status = 'revoked' then tenants.consent_verified else true end
+     returning status, consent_verified`,
+    [tid, status],
+  );
+  return r.rows[0]?.status === 'active' && r.rows[0]?.consent_verified === true;
+}
+
+export const setTenantStatus = (tid: string, status: TenantStatus) =>
+  pool.query(
+    `insert into tenants (tenant_id, status, consented_at, consent_verified)
+     values ($1, $2, case when $2 = 'active' then now() else null end, $2 = 'active')
+     on conflict (tenant_id) do update set
+       status = excluded.status,
+       consented_at = case when excluded.status = 'active' then coalesce(tenants.consented_at, now()) else tenants.consented_at end,
+       consent_verified = case when excluded.status = 'active' then true else tenants.consent_verified end`,
     [tid, status],
   );
 
-export const setTenantStatus = (tid: string, status: TenantStatus) =>
-  pool.query('insert into tenants (tenant_id, status) values ($1, $2) on conflict (tenant_id) do update set status = excluded.status', [tid, status]);
-
 // A successful collection proves consent exists, whichever way it was granted.
 export const markActive = (tid: string) =>
-  pool.query("update tenants set status = 'active', consented_at = coalesce(consented_at, now()) where tenant_id = $1 and status = 'pending'", [tid]);
+  pool.query(
+    "update tenants set status = 'active', consent_verified = true, consented_at = coalesce(consented_at, now()) where tenant_id = $1 and status = 'pending'",
+    [tid],
+  );
 
 export const activeTenants = async () =>
   (await pool.query("select tenant_id from tenants where status = 'active' and consent_verified = true")).rows.map((r) => r.tenant_id as string);

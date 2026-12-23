@@ -11,11 +11,17 @@ const text = z.string().trim().min(1);
 const ownership = z.object({
   id: z.string().uuid(),
   owners: z.array(z.object({ id: z.string().uuid() })),
-  'owners@odata.nextLink': z.null().optional(),
+  'owners@odata.nextLink': z.string().nullable().optional(),
   'owners@odata.count': z.number().int().nonnegative().optional(),
 });
 
 function ownerless(row: z.infer<typeof ownership>, seen: Set<string>) {
+  if (typeof row['owners@odata.nextLink'] === 'string') {
+    if (row.owners.length === 0) throw new Error('Incomplete Graph owner expansion');
+    if (seen.has(row.id)) throw new Error('Incomplete Graph app inventory');
+    seen.add(row.id);
+    return false;
+  }
   const count = row['owners@odata.count'];
   if (count !== undefined && count !== row.owners.length) throw new Error('Incomplete Graph owner expansion');
   if (seen.has(row.id)) throw new Error('Incomplete Graph app inventory');

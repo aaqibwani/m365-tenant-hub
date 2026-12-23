@@ -17,6 +17,12 @@ services:
         fromDatabase:
           name: m365-tenant-hub-db
           property: connectionString
+      # Optional separate owner connection string when DATABASE_URL uses a restricted RLS role.
+      - key: MIGRATE_DATABASE_URL
+        sync: false
+      # Comma-separated tenant UUID allowlist (leave empty to allow any consenting Entra tenant).
+      - key: ALLOWED_TENANTS
+        sync: false
       - key: STATE_SECRET
         generateValue: true
       - key: BACKEND_URL

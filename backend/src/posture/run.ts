@@ -11,14 +11,20 @@ import type { PostureCheck } from './types';
 export function collectionGraph(g: Graph): Graph {
   const reads = new Map<string, Promise<unknown>>();
   function once<T>(path: string, read: () => Promise<T>): Promise<T> {
-    if (!reads.has(path)) reads.set(path, read());
+    if (!reads.has(path)) {
+      const pending = read().catch((err) => {
+        reads.delete(path);
+        throw err;
+      });
+      reads.set(path, pending);
+    }
     return reads.get(path) as Promise<T>;
   }
   return {
     ...g,
     get: path => path === '/admin/sharepoint/settings' ? once(path, () => g.get(path)) : g.get(path),
-    list: path => path === mailboxDirectory || path === userActivityPath
-      ? once(path, () => g.list(path)) : g.list(path),
+    list: (path, maxPages) => maxPages === undefined && (path === mailboxDirectory || path === userActivityPath)
+      ? once(path, () => g.list(path)) : g.list(path, maxPages),
   };
 }
 
@@ -31,7 +37,7 @@ async function observe(check: PostureCheck, graph: Graph, now: number): Promise<
     // Never expose raw Graph errors, identifiers, request URLs or validation input.
     const message = error instanceof Error ? error.message : '';
     const denied = /^Graph 40[13]\b/.test(message);
-    const incomplete = /pagination|continuation|Incomplete Graph|Graph 429|Graph 503/.test(message)
+    const incomplete = /pagination|continuation|Incomplete Graph|Graph 429|Graph 50[234]|Graph retry deferred/.test(message)
       || (error instanceof Error && error.name === 'ZodError');
     return {
       ...meta, state: incomplete ? 'incomplete' : 'unavailable', status: 'in', coverage: 'Not measured',

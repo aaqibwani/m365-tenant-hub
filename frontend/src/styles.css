@@ -7,9 +7,9 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --blue: #10b981;
-  --blue-hover: #059669;
-  --blue-soft: rgba(16, 185, 129, 0.14);
+  --blue: #047857;
+  --blue-hover: #065f46;
+  --blue-soft: rgba(4, 120, 87, 0.12);
   --text: #0f172a;
   --muted: #64748b;
   --border: #dce3ec;
@@ -18,7 +18,7 @@
   --sidebar: #0c1118;
   --sidebar-fg: #e2e8f0;
   --sidebar-muted: #64748b;
-  --green: #10b981;
+  --green: #047857;
   --amber: #f59e0b;
   --red: #ef4444;
   --shadow-card: 0 8px 30px rgba(12, 17, 24, 0.08);
@@ -46,7 +46,7 @@ button, input, select { font: inherit; }
 
 button, a { -webkit-tap-highlight-color: transparent; }
 
-button:focus-visible, a:focus-visible, input:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
 }
@@ -600,7 +600,7 @@ button.stat-card-action:focus-visible {
 
 .stat-card.tone-warning .stat-icon {
   background: rgba(239, 181, 64, 0.15);
-  color: #c98708;
+  color: #9a5b00;
 }
 
 .stat-card.tone-success .stat-icon {
@@ -792,7 +792,7 @@ input::placeholder { color: #757575; }
 }
 
 .job-card--wn .job-card-issues {
-  color: #c98708;
+  color: #9a5b00;
 }
 
 .job-card-message {
@@ -866,7 +866,7 @@ input::placeholder { color: #757575; }
 }
 
 .job-metric-value.tone-danger { color: var(--red); }
-.job-metric-value.tone-warning { color: #c98708; }
+.job-metric-value.tone-warning { color: #9a5b00; }
 .job-metric-value.tone-success { color: var(--green); }
 .job-metric-value.tone-info,
 .job-metric-value.tone-primary { color: var(--text); }
@@ -1577,7 +1577,7 @@ tbody tr:hover { background: #FAFAFA; }
 
 .auth-footer {
   margin: 32px 0 0;
-  color: #adb5bd;
+  color: #64748b;
   font-size: 13px;
   text-align: center;
 }
@@ -1700,7 +1700,7 @@ body:has(.main > .card:first-child):not(:has(.app)):not(:has(.auth-page)) .main 
 
 .stepper {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 30px 0;
 }
@@ -2012,4 +2012,97 @@ body:has(.main > .card:first-child):not(:has(.app)):not(:has(.auth-page)) .main 
 
 [data-color-mode="dark"] .stat-card {
   border-color: var(--border);
+}
+
+[data-color-mode="dark"] th {
+  background: #1a2230;
+  color: var(--muted);
+}
+
+[data-color-mode="dark"] td {
+  border-bottom-color: var(--border);
+}
+
+[data-color-mode="dark"] tbody tr:hover {
+  background: #1a2230;
+}
+
+[data-color-mode="dark"] .state-panel {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+[data-color-mode="dark"] .state-panel.failed {
+  border-color: #7f1d1d;
+  background: #2a1416;
+}
+
+[data-color-mode="dark"] .skeleton {
+  background: #243044;
+}
+
+[data-color-mode="dark"] .onboard-top,
+[data-color-mode="dark"] .step {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+[data-color-mode="dark"] .status-lines > div,
+[data-color-mode="dark"] .permission {
+  border-bottom-color: var(--border);
+}
+
+[data-color-mode="dark"] .brand-mark-plain,
+[data-color-mode="dark"] .onboard-top .brand .brand-mark-plain {
+  color: var(--text);
+}
+
+[data-color-mode="dark"] .not-admin {
+  background: #3a2b0d;
+  color: #fde68a;
+}
+
+[data-color-mode="dark"] .ok,
+[data-color-mode="dark"] .status.healthy {
+  background: #064e3b;
+  color: #6ee7b7;
+}
+
+[data-color-mode="dark"] .wn,
+[data-color-mode="dark"] .status.review {
+  background: #3a2b0d;
+  color: #fcd34d;
+}
+
+[data-color-mode="dark"] .cr,
+[data-color-mode="dark"] .status.action {
+  background: #3f1419;
+  color: #fca5a5;
+}
+
+[data-color-mode="dark"] .in {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+[data-color-mode="dark"] .step.done {
+  border-color: #065f46;
+  color: #6ee7b7;
+}
+
+[data-color-mode="dark"] .step.current {
+  border-color: #10b981;
+  color: #34d399;
+}
+
+@media (max-width: 760px) {
+  .stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .stepper {
+    grid-template-columns: 1fr;
+  }
 }

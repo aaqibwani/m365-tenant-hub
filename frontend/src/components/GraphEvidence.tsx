@@ -9,7 +9,8 @@ const rank = { cr: 0, wn: 1, in: 2, ok: 3 };
 
 function age(iso?: string) {
   const minutes = iso ? Math.floor((Date.now() - Date.parse(iso)) / 60_000) : NaN;
-  if (!Number.isFinite(minutes) || minutes < 0) return 'Source age unknown';
+  if (!Number.isFinite(minutes) || minutes <= -5) return 'Source age unknown';
+  if (minutes < 0) return 'Just now';
   return `Source: ${minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`} ago`;
 }
 

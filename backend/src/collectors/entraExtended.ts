@@ -39,7 +39,9 @@ export const entraSignInAggregates: Collector = async (g) => {
   const { failures, byCode, byPolicy } = aggregateSignIns(rows);
   const topCode = [...byCode].sort((a, b) => b[1] - a[1])[0];
   const topCodes = [...byCode].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const topPolicies = [...byPolicy].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const sortedPolicies = [...byPolicy].sort((a, b) => b[1] - a[1]);
+  const topPolicies = sortedPolicies.slice(0, 5);
+  const totalPolicyBlocks = sortedPolicies.reduce((s, [, n]) => s + n, 0);
 
   const kpis = [
     kpi(
@@ -56,7 +58,7 @@ export const entraSignInAggregates: Collector = async (g) => {
     kpis.push(
       kpi(
         'CA policy blocks, 24h',
-        topPolicies.reduce((s, [, n]) => s + n, 0),
+        totalPolicyBlocks,
         level(topPolicies[0][1], 'wn'),
         topPolicies[0][0],
         'Failures in sampled sign-ins—help desk: open user sign-in → Conditional Access tab.',
@@ -81,8 +83,30 @@ export const entraSignInAggregates: Collector = async (g) => {
   };
 };
 
-const grantIncludes = (policy: any, substring: string) =>
-  JSON.stringify(policy.grantControls?.builtInControls ?? []).toLowerCase().includes(substring);
+const hasBuiltInControl = (policy: any, control: string) =>
+  Array.isArray(policy?.grantControls?.builtInControls) && policy.grantControls.builtInControls.includes(control);
+
+const requiresMfa = (policy: any) => {
+  const grant = policy?.grantControls;
+  const controls: string[] = Array.isArray(grant?.builtInControls) ? grant.builtInControls : [];
+  const hasMfa = controls.includes('mfa') || grant?.authenticationStrength?.requirementsSatisfied === 'mfa';
+  if (!hasMfa) return false;
+  if (grant?.operator === 'AND') return true;
+  return !grant?.termsOfUse?.length &&
+    !grant?.customAuthenticationFactors?.length &&
+    controls.every((c) => c === 'mfa');
+};
+
+const hasActiveUsersTarget = (policy: any) => {
+  const u = policy?.conditions?.users;
+  if (!u) return false;
+  return Boolean(
+    (Array.isArray(u.includeUsers) && u.includeUsers.some((x: string) => x !== 'None')) ||
+    (Array.isArray(u.includeGroups) && u.includeGroups.length > 0) ||
+    (Array.isArray(u.includeRoles) && u.includeRoles.length > 0) ||
+    u.includeGuestsOrExternalUsers,
+  );
+};
 
 export const entraCaPosture: Collector = async (g) => {
   const policies = await safe(() =>
@@ -95,14 +119,20 @@ export const entraCaPosture: Collector = async (g) => {
     };
   }
   const enabled = policies.filter((p) => p.state === 'enabled');
-  const adminMfa = enabled.some(
-    (p) =>
-      grantIncludes(p, 'mfa') &&
-      JSON.stringify(p.conditions?.users ?? {}).includes('All') === false &&
-      JSON.stringify(p).toLowerCase().includes('admin'),
-  );
-  const blockLegacy = enabled.some((p) => grantIncludes(p, 'block') && JSON.stringify(p.conditions?.clientAppTypes ?? []).includes('exchangeActiveSync'));
-  const mfaBroad = enabled.some((p) => grantIncludes(p, 'mfa'));
+  const adminMfa = enabled.some((p) => {
+    const u = p?.conditions?.users;
+    return requiresMfa(p) && (
+      (Array.isArray(u?.includeRoles) && u.includeRoles.length > 0) ||
+      (Array.isArray(u?.includeUsers) && u.includeUsers.includes('All'))
+    );
+  });
+  const blockLegacy = enabled.some((p) => {
+    const clients: string[] = Array.isArray(p?.conditions?.clientAppTypes) ? p.conditions.clientAppTypes : [];
+    return hasBuiltInControl(p, 'block') &&
+      hasActiveUsersTarget(p) &&
+      (clients.includes('exchangeActiveSync') || clients.includes('other') || clients.includes('all'));
+  });
+  const mfaBroad = enabled.some((p) => requiresMfa(p) && hasActiveUsersTarget(p));
 
   return {
     kpis: [

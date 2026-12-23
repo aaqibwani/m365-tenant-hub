@@ -3,14 +3,23 @@ import { collect } from './collectors';
 import { cfg } from './config';
 import { activeTenants, pool, prune, saveSnapshot } from './store';
 
+const CYCLE_LOCK_ID = 4242;
+
 export const inflight = new Set<string>();
 const lastRefresh = new Map<string, number>();
 
 // Returns 0 and starts the cooldown, or the seconds the caller still has to wait.
 export function refreshWait(key: string) {
-  const left = Math.ceil(((lastRefresh.get(key) ?? 0) + cfg.REFRESH_COOLDOWN_SECONDS * 1000 - Date.now()) / 1000);
+  const now = Date.now();
+  const ttlMs = cfg.REFRESH_COOLDOWN_SECONDS * 1000;
+  if (lastRefresh.size > 1000) {
+    for (const [k, ts] of lastRefresh) {
+      if (ts + ttlMs <= now) lastRefresh.delete(k);
+    }
+  }
+  const left = Math.ceil(((lastRefresh.get(key) ?? 0) + ttlMs - now) / 1000);
   if (left > 0) return left;
-  lastRefresh.set(key, Date.now());
+  lastRefresh.set(key, now);
   return 0;
 }
 
@@ -37,36 +46,59 @@ export async function collectTenant(tid: string, services: ServiceKey[] = SERVIC
   await Promise.all([worker(), worker(), worker()]);
 }
 
-async function cycle() {
+export async function cycle() {
   const lock = await pool.connect();
   let held = false;
+  let releaseErr: Error | undefined;
   try {
     // An advisory lock makes sure only one instance runs a cycle at a time.
-    held = (await lock.query('select pg_try_advisory_lock(4242) as ok')).rows[0].ok;
+    held = (await lock.query('select pg_try_advisory_lock($1) as ok', [CYCLE_LOCK_ID])).rows[0].ok;
     if (!held) return;
     for (const tid of await activeTenants()) {
-      await collectTenant(tid);
-      await prune(tid);
+      try {
+        await collectTenant(tid);
+        await prune(tid);
+      } catch (e) {
+        console.error(`collection/prune failed for tenant ${tid}`, e);
+      }
     }
   } finally {
-    if (held) await lock.query('select pg_advisory_unlock(4242)');
-    lock.release();
+    if (held) {
+      try {
+        await lock.query('select pg_advisory_unlock($1)', [CYCLE_LOCK_ID]);
+      } catch (e) {
+        releaseErr = e as Error;
+      }
+    }
+    lock.release(releaseErr);
   }
 }
 
 export function startScheduler() {
   let running = false;
-  const tick = async () => {
-    if (running) return;
+  let stopped = false;
+  let activeRun: Promise<void> | null = null;
+  const tick = () => {
+    if (running || stopped) return;
     running = true;
-    try {
-      await cycle();
-    } catch (e) {
-      console.error('collection cycle failed', e);
-    } finally {
-      running = false;
-    }
+    activeRun = cycle()
+      .catch((e) => {
+        console.error('collection cycle failed', e);
+      })
+      .finally(() => {
+        running = false;
+        activeRun = null;
+      });
   };
-  setTimeout(tick, 5_000);
-  setInterval(tick, cfg.COLLECT_MINUTES * 60_000);
+  const initialTimer = setTimeout(tick, 5_000);
+  const intervalTimer = setInterval(tick, cfg.COLLECT_MINUTES * 60_000);
+  initialTimer.unref?.();
+  intervalTimer.unref?.();
+
+  return async function stopScheduler() {
+    stopped = true;
+    clearTimeout(initialTimer);
+    clearInterval(intervalTimer);
+    if (activeRun) await activeRun;
+  };
 }

@@ -63,7 +63,7 @@ const stage = z.object({ primaryApprovers: z.array(z.union([
 ])) });
 const policy = z.object({
   roleDefinitionId: guid,
-  policy: z.object({ rules: z.array(z.object({ id: text }).passthrough()), 'rules@odata.nextLink': z.never().optional() }),
+  policy: z.object({ rules: z.array(z.object({ id: text }).passthrough()), 'rules@odata.nextLink': z.null().optional() }),
 });
 const approval = z.object({ setting: z.object({ isApprovalRequired: z.boolean(), approvalStages: stage.array() }) });
 const notify = z.object({
@@ -158,7 +158,7 @@ const accessPackagePolicies: PostureCheck = {
   refs: ['MT.1108', 'MT.1109'], permissions: ['EntitlementManagement.Read.All'],
   async run(g, now) {
     const packages = z.array(z.object({
-      id: guid, assignmentPolicies: packagePolicy.array(), 'assignmentPolicies@odata.nextLink': z.never().optional(),
+      id: guid, assignmentPolicies: packagePolicy.array(), 'assignmentPolicies@odata.nextLink': z.null().optional(),
     })).parse(await g.list(`${entitlement}/accessPackages?$expand=assignmentPolicies`));
     const rows: string[][] = [];
     let count = 0;
@@ -185,11 +185,11 @@ const accessPackagePolicies: PostureCheck = {
 };
 
 const entity = z.object({ id: guid });
-const catalog = entity.extend({ accessPackages: entity.array(), 'accessPackages@odata.nextLink': z.never().optional() });
-const resource = entity.extend({ originSystem: text, originId: text, roles: entity.array(), 'roles@odata.nextLink': z.never().optional() });
+const catalog = entity.extend({ accessPackages: entity.array(), 'accessPackages@odata.nextLink': z.null().optional() });
+const resource = entity.extend({ originSystem: text, originId: text, roles: entity.array(), 'roles@odata.nextLink': z.null().optional() });
 const packageRoles = z.object({
   resourceRoleScopes: z.array(z.object({ role: entity.nullable(), scope: entity.nullable() })),
-  'resourceRoleScopes@odata.nextLink': z.never().optional(),
+  'resourceRoleScopes@odata.nextLink': z.null().optional(),
 });
 const catalogResources: PostureCheck = {
   id: 'catalogResources', service: 'entra', title: 'Access package catalog resource links',
@@ -216,7 +216,10 @@ const catalogResources: PostureCheck = {
       }
     }
     for (const r of resources) {
-      if (r.originSystem === 'AadGroup' && !groups?.has(guid.parse(r.originId))) rows.push([r.id, 'Group not found']);
+      if (r.originSystem === 'AadGroup') {
+        const parsedId = guid.safeParse(r.originId);
+        if (!parsedId.success || !groups?.has(parsedId.data)) rows.push([r.id, 'Group not found']);
+      }
       if (!r.roles.length) rows.push([r.id, 'No catalog roles']);
       else if (sample.length === packages.length && !r.roles.some(role => used.has(role.id))) rows.push([r.id, 'No package uses this resource']);
     }
@@ -282,7 +285,7 @@ const groupCreation: PostureCheck = {
 const signUp = z.object({
   conditions: z.object({ applications: z.object({
     includeAllApplications: z.boolean(), includeApplications: z.array(z.object({ appId: guid })),
-    'includeApplications@odata.nextLink': z.never().optional(),
+    'includeApplications@odata.nextLink': z.null().optional(),
   }) }),
 });
 const externalIdFlows: PostureCheck = {

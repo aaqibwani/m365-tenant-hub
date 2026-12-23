@@ -46,8 +46,16 @@ function inspectPolicy(input: unknown) {
     users?.excludeGuestsOrExternalUsers || apps.excludeApplications.length);
   const flows = c.authenticationFlows?.transferMethods.split(',').map(s => s.trim()) ?? [];
   const flow = flows.some(f => f !== 'none');
+  const allOnly = (section: unknown, key: string, value: string) => {
+    if (!section) return true;
+    const obj = section as Record<string, unknown>;
+    const inc = Array.isArray(obj[`include${key}`]) ? obj[`include${key}`] as string[] : [];
+    const exc = Array.isArray(obj[`exclude${key}`]) ? obj[`exclude${key}`] as string[] : [];
+    return inc.length === 1 && inc[0].toLowerCase() === value.toLowerCase() && exc.length === 0;
+  };
   const broad = users?.includeUsers.includes('All') && apps.includeApplications.includes('All') &&
-    !apps.applicationFilter && !c.locations && !c.devices && !c.platforms && !c.clientApplications &&
+    !apps.applicationFilter && allOnly(c.locations, 'Locations', 'All') && !c.devices &&
+    allOnly(c.platforms, 'Platforms', 'all') && !c.clientApplications &&
     !c.insiderRiskLevels && !c.servicePrincipalRiskLevels?.length;
   const noRisk = !c.signInRiskLevels.length && !c.userRiskLevels.length;
   const controls = grant?.builtInControls ?? [];
@@ -66,7 +74,8 @@ function inspectPolicy(input: unknown) {
     combinedRisk: c.userRiskLevels.length > 0 && c.signInRiskLevels.length > 0,
     allMfa: broad && baseline && mfa,
     roleMfa: users?.includeRoles?.length && !noTarget && mfa,
-    eas: legacy && clients.includes('exchangeActiveSync'), other: legacy && clients.includes('other'),
+    eas: legacy && (clients.includes('exchangeActiveSync') || allClients),
+    other: legacy && (clients.includes('other') || allClients),
     deviceCode: broad && noRisk && allClients && block && flows.includes('deviceCodeFlow'),
     signIn: risk && !c.userRiskLevels.length && c.signInRiskLevels.includes('high') && (mfa || block),
     user: risk && !c.signInRiskLevels.length && c.userRiskLevels.includes('high') &&

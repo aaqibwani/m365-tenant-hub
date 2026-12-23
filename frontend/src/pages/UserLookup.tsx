@@ -23,7 +23,12 @@ export default function UserLookup() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
-    if (trimmed) setSubmitted(trimmed);
+    if (!trimmed) return;
+    if (trimmed === submitted) {
+      void q.refetch();
+    } else {
+      setSubmitted(trimmed);
+    }
   };
 
   return (
@@ -37,6 +42,7 @@ export default function UserLookup() {
         desc="Search collected snapshot tables for a user principal name—help desk triage across services."
         onRefresh={() => { if (submitted) void q.refetch(); }}
         busy={q.isFetching}
+        refreshDisabled={!submitted}
       />
 
       <form className="card lookup-form" onSubmit={onSubmit}>

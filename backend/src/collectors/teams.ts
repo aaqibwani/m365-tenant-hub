@@ -18,26 +18,29 @@ export const teams: Collector = async (g) => {
   const result = team.array().nonempty().safeParse(report);
   const rows = result.data ?? [];
 
-  const idle = rows.filter(t => (!ids || ids.has(t.teamId?.toLowerCase() ?? '')) && (activityAge(t) ?? -1) >= 90);
-  const withGuests = rows.filter((t) => t.guests > 0);
-  const shared = rows.filter((t) => t.activeSharedChannels > 0);
-  const publicTeams = rows.filter((t) => t.teamType === 'Public');
+  const activeRows = ids ? rows.filter((t) => ids.has(t.teamId?.toLowerCase() ?? '')) : rows;
+  const idle = activeRows.filter((t) => (activityAge(t) ?? -1) >= 90);
+  const withGuests = activeRows.filter((t) => t.guests > 0);
+  const shared = activeRows.filter((t) => t.activeSharedChannels > 0);
+  const publicTeams = activeRows.filter((t) => t.teamType === 'Public');
 
   // Team IDs are group IDs. Owners are checked in batches of 20 and capped to keep the page fast.
-  const sample = rows.filter(t => z.string().uuid().safeParse(t.teamId).success).slice(0, 1000);
-  const owners = sample.length ? await safe(() =>
-    g.batch<{ value: unknown[] }>(sample.map((t) => `/groups/${t.teamId}/owners?$select=id&$top=1`))) : null;
+  const sample = activeRows.filter(t => z.string().uuid().safeParse(t.teamId).success).slice(0, 1000);
+  const [owners, apps] = await Promise.all([
+    sample.length ? safe(() =>
+      g.batch<{ value: { '@odata.type'?: string }[] }>(sample.map((t) => `/groups/${t.teamId}/owners?$select=id&$top=1`))) : Promise.resolve(null),
+    safe(() =>
+      g.list<any>("/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,publishingState)"),
+    ),
+  ]);
   let checked = 0;
   const orphans = sample.filter((_, i) => {
     const response = owners?.[i];
     if (response?.status !== 200 || !Array.isArray(response.body?.value)) return false;
     checked++;
-    return response.body.value.length === 0;
+    const userOwners = response.body.value.filter((o) => !o?.['@odata.type'] || o['@odata.type'] === '#microsoft.graph.user');
+    return userOwners.length === 0;
   });
-
-  const apps = await safe(() =>
-    g.list<any>("/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,publishingState)"),
-  );
   const pending = (apps ?? []).filter((a) => a.appDefinitions?.some((d: any) => d.publishingState === 'submitted')).length;
 
   return {

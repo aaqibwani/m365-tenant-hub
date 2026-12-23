@@ -13,8 +13,18 @@ export function DeliveryLookup() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<DeliveryResult>();
   const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const [formKey, setFormKey] = useState(0);
   const clear = () => { setResult(undefined); setError(''); };
-  const [now] = useState(Date.now);
+  const handleReset = () => {
+    clear();
+    setNow(Date.now());
+    setFormKey((k) => k + 1);
+  };
+  const formatObservedAt = (iso: string) => {
+    const parsed = new Date(iso);
+    return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+  };
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -46,7 +56,7 @@ export function DeliveryLookup() {
     <section className="card delivery-lookup">
       <h2>Defender delivery lookup</h2>
       <p className="sub">Use local time, up to 24 hours in the last 30 days. A Defender event is not a full message trace or current quarantine status.</p>
-      <form onSubmit={submit} onChange={clear} onReset={clear} autoComplete="off">
+      <form key={formKey} onSubmit={submit} onChange={clear} onReset={handleReset} autoComplete="off">
         <fieldset disabled={busy}>
           <label>Internet Message-ID<input name="messageId" required maxLength={512} placeholder="<id@example.com>" /></label>
           <label>Recipient<input type="email" name="recipient" required maxLength={254} /></label>
@@ -56,10 +66,10 @@ export function DeliveryLookup() {
           <button className="button secondary" type="reset">Clear</button>
         </fieldset>
       </form>
+      {error && <p role="alert" className="err">{error}</p>}
       <div role="status">
-        {error && <p>{error}</p>}
         {result && (result.state === 'matched' ? (
-          <p><strong>Defender action: {result.defenderAction}</strong> · Observed {result.observedAt}</p>
+          <p><strong>Defender action: {result.defenderAction}</strong> · Observed {formatObservedAt(result.observedAt)}</p>
         ) : <p>{messages[result.state]}</p>)}
       </div>
     </section>

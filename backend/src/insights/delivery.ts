@@ -49,7 +49,8 @@ export async function lookupDelivery(g: Graph, request: Input): Promise<Delivery
     }
     if (rows.length > 1) return { state: 'ambiguous' };
     return { state: 'matched', observedAt: rows[0].Timestamp, defenderAction: rows[0].DeliveryAction };
-  } catch {
+  } catch (e) {
+    console.warn('delivery lookup failed', e instanceof Error ? e.name : 'UnknownError');
     return { state: 'unavailable' };
   }
 }

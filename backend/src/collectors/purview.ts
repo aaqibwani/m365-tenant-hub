@@ -2,19 +2,28 @@ import { daysSince, kpi, level, na, safe, type Collector } from './kit';
 
 export const purview: Collector = async (g) => {
   // Purview DLP alerts surface in the Graph security API; this is the newest 200.
-  const alerts = await safe(() =>
-    g.get<{ value: any[] }>("/security/alerts_v2?$filter=serviceSource eq 'dataLossPrevention'&$orderby=createdDateTime desc&$top=200"),
-  );
+  const [alerts, cases] = await Promise.all([
+    safe(() =>
+      g.get<{ value: any[] }>("/security/alerts_v2?$filter=serviceSource eq 'dataLossPrevention'&$orderby=createdDateTime desc&$top=200"),
+    ),
+    safe(() => g.list<any>('/security/cases/ediscoveryCases')),
+  ]);
+  const age = (value: unknown) => {
+    const d = typeof value === 'string' && value ? daysSince(value) : NaN;
+    return Number.isFinite(d) ? d : -1;
+  };
   const open = (alerts?.value ?? []).filter((a) => a.status !== 'resolved');
   const high = open.filter((a) => a.severity === 'high');
-  const stale = open.filter((a) => daysSince(a.createdDateTime) > 3);
+  const stale = open.filter((a) => age(a.createdDateTime) > 3);
 
-  const cases = await safe(() => g.list<any>('/security/cases/ediscoveryCases'));
   const active = (cases ?? []).filter((c) => c.status === 'active');
-  const old = active.filter((c) => daysSince(c.createdDateTime) > 365);
+  const old = active.filter((c) => age(c.createdDateTime) > 365);
 
   const byAlert = new Map<string, number>();
-  for (const a of open) byAlert.set(a.title, (byAlert.get(a.title) ?? 0) + 1);
+  for (const a of open) {
+    const key = String(a.title ?? 'Untitled alert');
+    byAlert.set(key, (byAlert.get(key) ?? 0) + 1);
+  }
 
   return {
     kpis: [

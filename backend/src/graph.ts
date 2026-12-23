@@ -11,7 +11,8 @@ export interface Trace {
 
 // One app-only credential per customer tenant; the app registration is shared, the authority is not.
 const credentials = new Map<string, TokenCredential>();
-const credential = (tid: string) => {
+const credential = (rawTid: string) => {
+  const tid = rawTid.toLowerCase();
   let c = credentials.get(tid);
   if (!c) {
     c = cfg.CLIENT_CERT_PATH
@@ -94,11 +95,12 @@ export function parseReportCsv(input: string): any[] {
 
   if (records.length < 2) return [];
   const headers = records[0].map((h) => Object.hasOwn(REPORT_HEADERS, h.trim()) ? REPORT_HEADERS[h.trim()] : h.trim());
-  if (new Set(headers).size !== headers.length || headers.includes('__proto__')) throw new Error('Invalid Graph report columns');
+  const forbiddenHeaders = new Set(['__proto__', 'constructor', 'prototype']);
+  if (new Set(headers).size !== headers.length || headers.some((h) => forbiddenHeaders.has(h))) throw new Error('Invalid Graph report columns');
 
   return records.slice(1).map((values) => {
     if (values.length !== headers.length) throw new Error('Incomplete Graph report row');
-    const item: Record<string, unknown> = {};
+    const item: Record<string, unknown> = Object.create(null);
     headers.forEach((key, i) => {
       const value = (values[i] ?? '').trim();
       if (value === '') {
@@ -124,13 +126,22 @@ function graphUrl(path: string) {
   return url.href;
 }
 
-export async function graphPages<T>(path: string, load: (path: string) => Promise<unknown>): Promise<T[]> {
+function parseRetryAfterSeconds(header: string | null, attempt: number): number {
+  const raw = header?.trim();
+  if (!raw) return 2 ** attempt;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
+  const when = Date.parse(raw);
+  if (Number.isFinite(when)) return Math.max(0, Math.ceil((when - Date.now()) / 1000));
+  return Number.NaN;
+}
+
+export async function graphPages<T>(path: string, load: (path: string) => Promise<unknown>, maxPages = 200): Promise<T[]> {
   const collection = new URL(graphUrl(path)).pathname;
   const seen = new Set<string>();
   const out: T[] = [];
   let next = path;
   for (;;) {
-    if (seen.has(next) || seen.size >= 200) throw new Error('Incomplete Graph pagination');
+    if (seen.has(next) || seen.size >= maxPages) throw new Error('Incomplete Graph pagination');
     seen.add(next);
     const page = await load(next) as { value?: T[]; '@odata.nextLink'?: unknown } | null;
     if (!Array.isArray(page?.value)) throw new Error('Incomplete Graph response');
@@ -145,59 +156,75 @@ export async function graphPages<T>(path: string, load: (path: string) => Promis
 }
 
 export function graphFor(tid: string, trace?: (t: Trace) => void) {
+  const safePath = (path: string) => path.split('?')[0];
+
   async function request(path: string, headers: Record<string, string> = {}, attempt = 0, body?: unknown): Promise<Response> {
     const url = graphUrl(path);
-    const token = (await credential(tid).getToken('https://graph.microsoft.com/.default'))!.token;
+    const tokenResult = await credential(tid).getToken('https://graph.microsoft.com/.default');
+    if (!tokenResult?.token) throw new Error('Failed to acquire Graph access token');
     const report = headers.Accept === 'text/csv' && url.startsWith(`${root}reports/`);
+    const hasBody = body !== undefined;
     let res = await fetch(url, {
-      method: body ? 'POST' : 'GET',
+      method: hasBody ? 'POST' : 'GET',
       redirect: report ? 'manual' : 'error',
-      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { Authorization: `Bearer ${tokenResult.token}`, ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: hasBody ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });
     // Usage reports return a short-lived Microsoft download link. Never forward the Graph token.
-    if (report && res.status === 302) {
-      const download = new URL(res.headers.get('location') ?? '');
+    if (report && [301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get('location');
+      await res.body?.cancel().catch(() => {});
+      if (!location) throw new Error('Invalid report redirect');
+      let download: URL;
+      try {
+        download = new URL(location);
+      } catch {
+        throw new Error('Invalid report redirect');
+      }
       if (download.protocol !== 'https:' || download.username || download.password || download.port ||
           !/^reports[a-z0-9-]*\.office(?:365)?\.com$/i.test(download.hostname)) {
         throw new Error('Invalid report redirect');
       }
       res = await fetch(download, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
     }
-    if ((res.status === 429 || res.status === 503) && attempt < 3) {
-      const delay = Number(res.headers.get('retry-after') ?? 2 ** attempt);
+    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
+      const delay = parseRetryAfterSeconds(res.headers.get('retry-after'), attempt);
+      await res.body?.cancel().catch(() => {});
       if (!Number.isFinite(delay) || delay < 0 || delay > 60) throw new Error('Graph retry deferred');
       await sleep(delay * 1000);
       return request(path, headers, attempt + 1, body);
     }
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       const error = `Graph ${res.status}`;
-      trace?.({ path: path.split('?')[0], error });
+      trace?.({ path: safePath(path), error });
       throw new Error(error);
     }
     return res;
   }
 
   async function call(path: string, headers: Record<string, string> = {}, attempt = 0, body?: unknown): Promise<any> {
-    return (await request(path, headers, attempt, body)).json();
+    const res = await request(path, headers, attempt, body);
+    if (res.status === 204) return {};
+    return res.json();
   }
 
   return {
     note: (t: Trace) => trace?.(t),
     async get<T = any>(path: string) {
       const out = await call(path);
-      trace?.({ path, keys: Object.keys(out ?? {}) });
+      trace?.({ path: safePath(path), keys: Object.keys(out ?? {}) });
       return out as T;
     },
     async report(path: string) {
       const out = parseReportCsv(await (await request(path, { Accept: 'text/csv' })).text());
-      trace?.({ path, count: out.length, keys: out[0] ? Object.keys(out[0]) : [] });
+      trace?.({ path: safePath(path), count: out.length, keys: out[0] ? Object.keys(out[0]) : [] });
       return out;
     },
-    async list<T = any>(path: string) {
-      const out = await graphPages<T>(path, call);
-      trace?.({ path, count: out.length, keys: out[0] ? Object.keys(out[0] as object) : [] });
+    async list<T = any>(path: string, maxPages = 200) {
+      const out = await graphPages<T>(path, call, maxPages);
+      trace?.({ path: safePath(path), count: out.length, keys: out[0] ? Object.keys(out[0] as object) : [] });
       return out;
     },
     async hunt<T>(query: string): Promise<T[]> {
@@ -209,7 +236,7 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       const page = await call(`${path}${path.includes('?') ? '&' : '?'}$count=true&$top=1`, { ConsistencyLevel: 'eventual' });
       const n = page['@odata.count'];
       if (!Number.isSafeInteger(n) || n < 0) throw new Error('Graph count unavailable');
-      trace?.({ path, count: n });
+      trace?.({ path: safePath(path), count: n });
       return n;
     },
     // Up to 20 GETs per request. Results keep the order of `paths`.

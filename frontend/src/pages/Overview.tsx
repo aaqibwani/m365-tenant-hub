@@ -57,19 +57,21 @@ function compareSnapshots(a: ServiceSnapshot, b: ServiceSnapshot) {
   return label(a.service).localeCompare(label(b.service));
 }
 
+const EMPTY_SNAPS: ServiceSnapshot[] = [];
+const relativeTimeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
 function formatRelativeTime(iso?: string) {
   if (!iso) return null;
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return null;
   const sec = Math.round((then - Date.now()) / 1000);
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
   const absSec = Math.abs(sec);
-  if (absSec < 60) return rtf.format(Math.round(sec), 'second');
+  if (absSec < 60) return relativeTimeFormatter.format(Math.round(sec), 'second');
   const min = Math.round(sec / 60);
-  if (Math.abs(min) < 60) return rtf.format(min, 'minute');
+  if (Math.abs(min) < 60) return relativeTimeFormatter.format(min, 'minute');
   const hr = Math.round(min / 60);
-  if (Math.abs(hr) < 48) return rtf.format(hr, 'hour');
-  return rtf.format(Math.round(hr / 24), 'day');
+  if (Math.abs(hr) < 48) return relativeTimeFormatter.format(hr, 'hour');
+  return relativeTimeFormatter.format(Math.round(hr / 24), 'day');
 }
 
 function matchesFilter(snapshot: ServiceSnapshot, filter: GridFilter) {
@@ -124,40 +126,70 @@ export default function Overview() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['overview'] }),
   });
 
-  const snaps = q.data?.services ?? [];
+  const snaps = q.data?.services ?? EMPTY_SNAPS;
   const insights = q.data?.insights ?? [];
 
-  const attention = snaps
-    .flatMap((snapshot) =>
-      [...snapshot.kpis, ...(snapshot.posture ?? []).map(f => ({ label: f.title, status: f.status, hint: f.action }))]
-        .filter((kpi) => kpi.status === 'cr' || kpi.status === 'wn')
-        .map((kpi) => ({ snapshot, kpi, path: `/${snapshot.service}${'value' in kpi ? '' : '#configuration'}` })),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.kpi.status === 'cr') - Number(a.kpi.status === 'cr'),
-    )
-    .slice(0, 8);
+  const attention = useMemo(() =>
+    snaps
+      .flatMap((snapshot) => {
+        const kpiItems = snapshot.kpis
+          .filter((kpi) => kpi.status === 'cr' || kpi.status === 'wn')
+          .map((kpi) => ({
+            id: `${snapshot.service}-kpi-${kpi.label}`,
+            snapshot,
+            title: kpi.label,
+            status: kpi.status,
+            hint: kpi.hint,
+            path: `/${snapshot.service}#${kpiAnchorId(kpi.label)}`,
+          }));
+        const postureItems = (snapshot.posture ?? [])
+          .filter((f) => f.status === 'cr' || f.status === 'wn')
+          .map((f) => ({
+            id: `${snapshot.service}-posture-${f.id}`,
+            snapshot,
+            title: f.title,
+            status: f.status,
+            hint: f.action,
+            path: `/${snapshot.service}#configuration`,
+          }));
+        return [...kpiItems, ...postureItems];
+      })
+      .sort((a, b) => Number(b.status === 'cr') - Number(a.status === 'cr'))
+      .slice(0, 8),
+  [snaps]);
 
-  const collectedAt = snaps.find((snapshot) => snapshot.collectedAt)?.collectedAt;
+  const collectedAt = useMemo(() => {
+    let latest: string | undefined;
+    let latestTime = -Infinity;
+    for (const snapshot of snaps) {
+      if (!snapshot.collectedAt) continue;
+      const t = Date.parse(snapshot.collectedAt);
+      if (!Number.isNaN(t) && t > latestTime) {
+        latestTime = t;
+        latest = snapshot.collectedAt;
+      }
+    }
+    return latest;
+  }, [snaps]);
 
   const serviceStats = useMemo(() => {
     let criticalServices = 0;
     let warningServices = 0;
     let healthyServices = 0;
     let collectingCount = 0;
+    let evaluatedServices = 0;
 
     for (const snapshot of snaps) {
-      const { unavailable, status, waiting, failed, planned } = snapshotState(snapshot);
+      const { status, waiting, failed, planned } = snapshotState(snapshot);
       if (waiting) collectingCount += 1;
-      if (failed || planned) continue;
-      if (waiting) continue;
+      if (failed || planned || waiting) continue;
+      evaluatedServices += 1;
       if (status === 'cr') criticalServices += 1;
       else if (status === 'wn') warningServices += 1;
       else if (status === 'ok') healthyServices += 1;
     }
 
-    return { criticalServices, warningServices, healthyServices, collectingCount };
+    return { criticalServices, warningServices, healthyServices, collectingCount, evaluatedServices };
   }, [snaps]);
 
   const filteredSnapshots = useMemo(
@@ -188,7 +220,7 @@ export default function Overview() {
         />
       )}
 
-      {insights.length > 0 && (
+      {!q.error && insights.length > 0 && (
         <section className="insight-stack" aria-label="Correlated insights">
           {insights.map((insight) => (
             <article key={insight.id} className={`card insight-banner ${KPI_TONE[insight.severity]}`}>
@@ -370,10 +402,10 @@ export default function Overview() {
                 </div>
               ) : (
                 <div className="attention-list">
-                  {attention.map(({ snapshot, kpi, path }) => (
+                  {attention.map(({ id, snapshot, title, status, hint, path }) => (
                     <article
                       className="attention-item"
-                      key={`${snapshot.service}-${kpi.label}`}
+                      key={id}
                     >
                       <Link
                         className="attention-service-logo"
@@ -384,17 +416,17 @@ export default function Overview() {
                       </Link>
                       <div className="attention-content">
                         <div className="attention-title">
-                          <strong>{label(snapshot.service)}: {kpi.label}</strong>
-                          <Pill s={kpi.status}>{STATUS_LABEL[kpi.status]}</Pill>
+                          <strong>{label(snapshot.service)}: {title}</strong>
+                          <Pill s={status}>{STATUS_LABEL[status]}</Pill>
                         </div>
-                        <p>{kpi.hint}</p>
+                        <p>{hint}</p>
                       </div>
                       <Link
                         className="text-link"
                         to={path}
                         aria-label={`View ${label(snapshot.service)}`}
                       >
-                        View <ArrowRight size={15} />
+                        View <ArrowRight size={15} aria-hidden="true" />
                       </Link>
                     </article>
                   ))}

@@ -61,7 +61,7 @@ export const sharedSignIn: PostureCheck = {
   },
 };
 
-const firstPage = z.object({ value: z.array(z.unknown()), '@odata.nextLink': z.string().optional() });
+const firstPage = z.object({ value: z.array(z.unknown()), '@odata.nextLink': z.string().nullable().optional() });
 export const inboxForwarding: PostureCheck = {
   id: 'inboxForwarding', service: 'exchange', title: 'Inbox rules forwarding outside verified domains',
   refs: ['CIS.M365.6.2.1'], permissions: [...mailboxPermissions, 'Domain.Read.All'],
