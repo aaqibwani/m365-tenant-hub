@@ -93,6 +93,7 @@ export default function AuditLog() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [search, setSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
   const qc = useQueryClient();
 
   const q = useQuery({
@@ -104,9 +105,12 @@ export default function AuditLog() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
+    setRefreshError('');
     try {
       const fresh = await dashboardClient.getAuditLogs(hours, true);
       qc.setQueryData(['audit-logs', hours], fresh);
+    } catch (err) {
+      setRefreshError(err instanceof Error ? err.message : 'Refresh failed.');
     } finally {
       setRefreshing(false);
     }
@@ -154,6 +158,14 @@ export default function AuditLog() {
         onRefresh={() => void handleRefresh()}
         busy={refreshing || q.isFetching}
       />
+
+      {refreshError && (
+        <StatePanel
+          state="failed"
+          title="Refresh could not be started"
+          description={refreshError}
+        />
+      )}
 
       {q.data && (
         <div className="audit-source-grid">

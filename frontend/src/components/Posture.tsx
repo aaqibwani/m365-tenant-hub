@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { SERVICES, type PostureFinding, type ServiceSnapshot } from '@hub/shared';
-import { Pill, Table, worst } from '../components';
+import { DataTable, StatusChip, worst } from '../components';
 
 const rank = { cr: 0, wn: 1, in: 2, ok: 3 };
 const stateLabels = { unavailable: 'Unavailable', incomplete: 'Incomplete', delayed: 'Out of date' };
@@ -26,7 +26,7 @@ export function PostureSummary({ snapshots }: { snapshots: ServiceSnapshot[] }) 
           <Link key={service} className="posture-line" to={`/${service}#configuration`}>
             <strong>{SERVICES.find(s => s.key === service)?.label}</strong>
             <span className="caption">{posture.length} checks{unknown ? `, ${unknown} informational` : ''}</span>
-            <Pill s={reviews.length ? worst(reviews) : unknown ? 'in' : 'ok'}>{reviews.length} to review</Pill>
+            <StatusChip s={reviews.length ? worst(reviews) : unknown ? 'in' : 'ok'}>{reviews.length} to review</StatusChip>
           </Link>
         );
       })}
@@ -69,13 +69,13 @@ export function Posture({ findings }: { findings: PostureFinding[] }) {
           <summary>
             <span className="posture-line">
               <strong>{f.title}</strong>
-              <Pill s={f.status}>{f.state === 'ready' ? undefined : stateLabels[f.state]}</Pill>
+              <StatusChip s={f.status}>{f.state === 'ready' ? undefined : stateLabels[f.state]}</StatusChip>
             </span>
             <span className="posture-detail">{f.detail}</span>
           </summary>
           <p><strong>Next:</strong> {f.action}</p>
           <p className="caption">{f.coverage}</p>
-          {f.table?.rows.length ? <Table t={f.table} /> : null}
+          {f.table?.rows.length ? <DataTable t={f.table} /> : null}
           <p className="caption">Graph application permissions: {f.permissions.join(', ')}</p>
           <p className="caption">Feature: <code>{f.id}</code>{f.refs.length > 0 && ' · Related tests: '}
             {f.refs.map(ref => ref.startsWith('MP.') ? <span key={ref}>{ref} </span> : (

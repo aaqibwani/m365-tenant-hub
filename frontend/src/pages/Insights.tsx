@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Header, Pill, StatePanel, STATUS_LABEL, kpiAnchorId } from '../components';
+import { Header, StatusChip, StatePanel, STATUS_LABEL, kpiAnchorId } from '../components';
 import { ServiceLogo } from '../components/ServiceLogo';
 import { dashboardClient } from '../data/client';
 
@@ -284,7 +284,7 @@ export default function Insights() {
                       {item.services.map(serviceLabel).join(', ')}
                     </span>
                     <span className="caption">{item.kind}</span>
-                    <Pill s={item.status}>{STATUS_LABEL[item.status]}</Pill>
+                    <StatusChip s={item.status}>{STATUS_LABEL[item.status]}</StatusChip>
                   </div>
                   <Link className="text-link insight-card-link" to={item.path}>
                     Open <ArrowRight size={14} aria-hidden="true" />

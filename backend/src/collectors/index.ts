@@ -17,7 +17,7 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
   const snap: ServiceSnapshot = { service, collectedAt: new Date().toISOString(), kpis: [], tables: [] };
   const run = collectors[service];
   if (!run) return { ...snap, notImplemented: true };
-  const diagnostic = ['entra', 'intune', 'purview'].includes(service);
+  const diagnostic = process.env.GRAPH_TRACE === 'true' && ['entra', 'intune', 'purview'].includes(service);
   const graph = collectionGraph(graphFor(tid, diagnostic ? (t) => console.info(`[graph-collector] ${service}`, t) : undefined));
   try {
     Object.assign(snap, await run(graph, tid));

@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Graph } from '../src/graph';
-import { enabled } from '../src/config';
 import { deviceKey, readPoints, savePoints } from '../src/insights/history';
 import { signInClusters } from '../src/insights/signins';
-
-vi.mock('../src/config', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/config')>(), enabled: vi.fn(),
-}));
 
 vi.mock('../src/insights/history', async importOriginal => ({
   ...await importOriginal<typeof import('../src/insights/history')>(),
@@ -43,15 +38,13 @@ const pair = () => [...events(first), ...events(second)];
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(enabled).mockImplementation((_, id) => id === 'I07');
   vi.mocked(readPoints).mockResolvedValue(history(first));
 });
 
 describe('I02 interactive sign-in clusters', () => {
-  it('does not retain device match buckets when I07 is off', async () => {
-    vi.mocked(enabled).mockReturnValue(false);
+  it('retains device match buckets alongside sign-in history by default', async () => {
     await collect(pair());
-    expect(writes('blocks')).toHaveLength(0);
+    expect(writes('blocks')).toHaveLength(1);
     expect(writes('signins')).toHaveLength(1);
   });
 

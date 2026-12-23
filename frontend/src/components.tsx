@@ -1,5 +1,5 @@
 import { useMsal } from '@azure/msal-react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import {
   AlertTriangle, CircleSlash, Inbox, LockKeyhole,
@@ -109,61 +109,6 @@ export const KPI_TONE: Record<Status, string> = {
   in: 'tone-info',
 };
 
-export function StatCard({
-  label,
-  value,
-  hint,
-  tone = 'tone-primary',
-  icon,
-  onClick,
-  active = false,
-}: {
-  label: string;
-  value: string | number;
-  hint: string;
-  tone?: string;
-  icon: ReactNode;
-  onClick?: () => void;
-  active?: boolean;
-}) {
-  const classes = [
-    'card',
-    'stat-card',
-    tone,
-    onClick ? 'stat-card-action' : '',
-    active ? 'stat-card-active' : '',
-  ].filter(Boolean).join(' ');
-
-  const content = (
-    <>
-      <div className="stat-icon" aria-hidden>
-        {icon}
-      </div>
-      <div className="stat-body">
-        <span className="stat-label">{label}</span>
-        <strong className="stat-value">{value}</strong>
-        <span className="stat-hint">{hint}</span>
-      </div>
-    </>
-  );
-
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        className={classes}
-        onClick={onClick}
-        aria-pressed={active}
-        aria-label={`${label}: ${value}. ${hint}`}
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return <article className={classes}>{content}</article>;
-}
-
 export function KpiCard({ k }: { k: Kpi }) {
   return (
     <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`}>
@@ -257,15 +202,16 @@ export function Header({
   refreshDisabled = false,
 }: {
   title: string;
-  desc?: string;
   at?: string;
   onRefresh: () => void;
   busy?: boolean;
   refreshDisabled?: boolean;
 }) {
   const { instance, accounts } = useMsal();
-  const queryClient = useQueryClient();
-  const onboarding = queryClient.getQueryData<{ tenantName?: string }>(['onboarding']);
+  const { data: onboarding } = useQuery<{ tenantName?: string }>({
+    queryKey: ['onboarding'],
+    enabled: false,
+  });
   const account = instance.getActiveAccount() ?? accounts[0];
   const tenantLabel = onboarding?.tenantName || fallbackTenantName(account?.username);
 
@@ -302,7 +248,3 @@ export function Header({
     </div>
   );
 }
-
-/* Compatibility export while existing pages are migrated. */
-export const Pill = StatusChip;
-export const Table = DataTable;

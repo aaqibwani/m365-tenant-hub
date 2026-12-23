@@ -4,17 +4,12 @@
 import type { ServiceKey } from '@hub/shared';
 import { collectors } from '../src/collectors';
 import { graphFor, type Trace } from '../src/graph';
-import { cfg } from '../src/config';
 import { collectPosture, collectionGraph } from '../src/posture/run';
 import { z } from 'zod';
 
 const tid = process.argv[2];
 if (!tid || !z.string().uuid().safeParse(tid).success) {
   console.error('Usage: npm run probe -w backend -- <tenant-id>');
-  process.exit(2);
-}
-if (cfg.GRAPH_INSIGHTS[tid.toLowerCase()]?.length) {
-  console.error('Set GRAPH_INSIGHTS={} for this probe process to avoid writing operational history.');
   process.exit(2);
 }
 

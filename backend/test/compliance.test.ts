@@ -2,9 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Graph } from '../src/graph';
 import { compliance } from '../src/insights/compliance';
 import { deviceKey, readPoints, savePoints } from '../src/insights/history';
-import { enabled } from '../src/config';
-
-vi.mock('../src/config', () => ({ enabled: vi.fn() }));
 
 vi.mock('../src/insights/history', () => ({
   readPoints: vi.fn(),
@@ -30,7 +27,6 @@ const devices = (compliant: number, total = 30, os = 'Windows', version = '11') 
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(enabled).mockImplementation((_, id) => id === 'I02');
   const history = new Map<string, Map<number, unknown>>();
   vi.mocked(savePoints).mockImplementation(async (tenant, kind, points) => {
     const key = `${tenant}/${kind}`;
@@ -144,9 +140,6 @@ describe('I07 Intune compliance', () => {
     expect((await compliance(g, tid, false, now)).evidence.deviceContext).toContain('partial coverage');
     list.mockResolvedValueOnce(current);
     expect((await compliance(g, tid, false, now + 8 * quarter)).evidence.deviceContext).toContain('match unavailable');
-    vi.mocked(enabled).mockReturnValue(false);
-    list.mockResolvedValueOnce(current);
-    expect((await compliance(g, tid, false, now)).evidence.deviceContext).toBeUndefined();
   });
 
   it('limits optional audit context to successful changes between snapshots, without inferring cause', async () => {

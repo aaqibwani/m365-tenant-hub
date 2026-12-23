@@ -1,20 +1,15 @@
 import { daysLeft, kpi, level, na, safe, type Collector } from './kit';
-import { entraCaPosture, entraSignInAggregates } from './entraExtended';
 import { userInventory } from './inventory';
-import { enabled } from '../config';
 import { compliance } from '../insights/compliance';
 import { measure } from '../insights/evidence';
 import { signInClusters } from '../insights/signins';
 
 export const entra: Collector = async (g, tid) => {
-  const [inventory, risky, noMfa, apps, signIns, ca, findings] = await Promise.all([
+  const [inventory, risky, noMfa, apps, findings] = await Promise.all([
     userInventory(g),
     safe(() => g.count("/identityProtection/riskyUsers?$filter=riskLevel eq 'high' and riskState eq 'atRisk'")),
     safe(() => g.list<any>('/reports/authenticationMethods/userRegistrationDetails?$filter=isMfaRegistered eq false')),
     safe(() => g.list<any>('/applications?$select=displayName,passwordCredentials,keyCredentials&$top=999')),
-    enabled(tid, 'I02') ? { kpis: [], tables: [] } : entraSignInAggregates(g, tid),
-    // The scoped check replaces the old name-based heuristic, even on access denial.
-    enabled(tid, 'caCoverage') ? { kpis: [], tables: [] } : entraCaPosture(g, tid),
     measure(tid, 'I02', () => signInClusters(g, tid)),
   ]);
   const creds = (apps ?? []).flatMap((a) => [
@@ -39,14 +34,10 @@ export const entra: Collector = async (g, tid) => {
       apps === null
         ? na('App credentials expiring in 30 days', 'Needs Application.Read.All')
         : kpi('App credentials expiring in 30 days', expiring.length, level(expiring.length), 'Review', 'Secrets and certificates, including expired ones'),
-      ...signIns.kpis,
-      ...ca.kpis,
     ],
     tables: [
       { title: 'Users without MFA (admins first)', columns: ['User', 'Admin'], rows: mfaRows },
       { title: 'Apps with expiring credentials', columns: ['App', 'Type', 'Days left'], rows: expiring.slice(0, 8).map((c) => [c.app, c.type, String(c.left)]) },
-      ...signIns.tables,
-      ...ca.tables,
     ],
   };
 };
@@ -232,7 +223,7 @@ export const intune: Collector = async (g, tid) => {
         1,
       ),
     ),
-    measure(tid, 'I07', () => compliance(g, tid, enabled(tid, 'intuneAudit'))),
+    measure(tid, 'I07', () => compliance(g, tid, true)),
   ]);
   const rawExpiry = typeof apns?.expirationDateTime === 'string' ? apns.expirationDateTime : null;
   const parsedLeft = rawExpiry && !rawExpiry.startsWith('0001-') ? daysLeft(rawExpiry) : NaN;

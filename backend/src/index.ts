@@ -10,7 +10,6 @@ import { present } from './insights/evidence';
 import { collectAndStore, collectTenant, inflight, refreshWait, startScheduler } from './scheduler';
 import { correlateInsights } from './insights/correlate';
 import { fetchAuditLogs } from './insights/auditLogs';
-import { lookupUser } from './insights/userLookup';
 import { z } from 'zod';
 import { latest, latestAll, migrate, pool, registerTenant, touchTenant, type TenantStatus } from './store';
 
@@ -35,6 +34,12 @@ await app.register(cors, {
   origin: (origin, callback) => {
     callback(null, !origin || allowedOrigins.includes(origin));
   },
+});
+
+app.addHook('onSend', async (_req, reply) => {
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Frame-Options', 'DENY');
+  reply.header('Referrer-Policy', 'no-referrer');
 });
 
 app.setErrorHandler((err, req, reply) => {
@@ -117,18 +122,26 @@ app.addHook('preHandler', async (req, reply) => {
   }
 });
 
-// Cached Entra organization display name per tenant (24h TTL, soft fallback).
+// Cached Entra organization display name per tenant (24h TTL, bounded).
+const MAX_TENANT_NAME_CACHE = 500;
 const tenantNameCache = new Map<string, { name?: string; expiresAt: number }>();
 async function getTenantName(tid: string): Promise<string | undefined> {
   const cached = tenantNameCache.get(tid);
   if (cached && cached.expiresAt > Date.now()) return cached.name;
+  const setCached = (name: string | undefined, ttlMs: number) => {
+    if (tenantNameCache.size >= MAX_TENANT_NAME_CACHE) {
+      const oldest = tenantNameCache.keys().next().value;
+      if (oldest !== undefined) tenantNameCache.delete(oldest);
+    }
+    tenantNameCache.set(tid, { name, expiresAt: Date.now() + ttlMs });
+  };
   try {
     const res = await graphFor(tid).get<{ value?: { displayName?: string }[] }>('/organization?$select=displayName');
     const name = res?.value?.[0]?.displayName?.trim() || undefined;
-    tenantNameCache.set(tid, { name, expiresAt: Date.now() + 24 * 60 * 60_000 });
+    setCached(name, 24 * 60 * 60_000);
     return name;
   } catch {
-    tenantNameCache.set(tid, { name: undefined, expiresAt: Date.now() + 10 * 60_000 });
+    setCached(undefined, 10 * 60_000);
     return undefined;
   }
 }
@@ -184,13 +197,6 @@ app.post('/api/delivery', { bodyLimit: 2048 }, async (req, reply) => {
   const wait = refreshWait(`${tid}:delivery`);
   if (wait) return reply.header('Retry-After', String(wait)).code(429).send({ error: `Retry lookup in ${wait}s.` });
   return lookupDelivery(graphFor(tid), parsed.data);
-});
-
-app.get<{ Params: { upn: string } }>('/api/users/:upn', async (req, reply) => {
-  const upn = req.params.upn.trim();
-  if (!upn || upn.length > 320) return reply.code(400).send({ error: 'Invalid user principal name' });
-  const snapshots = (await latestAll(req.user.tid)).map(s => present(s, req.user.tid));
-  return { upn, hits: lookupUser(upn, snapshots) };
 });
 
 const auditQueryParams = z.object({

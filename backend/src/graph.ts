@@ -10,11 +10,16 @@ export interface Trace {
 }
 
 // One app-only credential per customer tenant; the app registration is shared, the authority is not.
+const MAX_CREDENTIAL_CACHE = 500;
 const credentials = new Map<string, TokenCredential>();
 const credential = (rawTid: string) => {
   const tid = rawTid.toLowerCase();
   let c = credentials.get(tid);
   if (!c) {
+    if (credentials.size >= MAX_CREDENTIAL_CACHE) {
+      const oldest = credentials.keys().next().value;
+      if (oldest !== undefined) credentials.delete(oldest);
+    }
     c = cfg.CLIENT_CERT_PATH
       ? new ClientCertificateCredential(tid, cfg.CLIENT_ID, cfg.CLIENT_CERT_PATH)
       : new ClientSecretCredential(tid, cfg.CLIENT_ID, cfg.CLIENT_SECRET ?? '');
@@ -192,7 +197,9 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
       }
       res = await fetch(download, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
     }
-    if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
+    const retryableMethod = !hasBody || path === '/$batch' || path === '/security/runHuntingQuery';
+    const retryableStatus = res.status === 429 || (retryableMethod && (res.status === 502 || res.status === 503 || res.status === 504));
+    if (retryableStatus && attempt < 3) {
       const delay = parseRetryAfterSeconds(res.headers.get('retry-after'), attempt);
       await res.body?.cancel().catch(() => {});
       if (!Number.isFinite(delay) || delay < 0 || delay > 60) throw new Error('Graph retry deferred');

@@ -1,6 +1,5 @@
 import type { InsightResult } from '@hub/shared';
 import type { Graph } from '../graph';
-import { enabled } from '../config';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const WINDOW = 15 * 60_000;
@@ -197,7 +196,7 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
   const policies = `CA policy details ${policiesKnown ? 'available' : 'unknown'}`;
   try {
     if (latest !== undefined) {
-      if (enabled(tid, 'I07')) await savePoints(tid, 'blocks', blocks.filter(p => p.at <= latest));
+      await savePoints(tid, 'blocks', blocks.filter(p => p.at <= latest));
       await savePoints(tid, 'signins', points.filter(p => p.at <= latest));
     }
     if (latest === undefined || latest < end - WINDOW) {

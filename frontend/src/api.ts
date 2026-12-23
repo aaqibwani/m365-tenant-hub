@@ -36,7 +36,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     });
   } catch {
     throw new Error(
-      'Could not reach the API. The service may be temporarily unavailable—wait a moment and try again.',
+      'Could not reach the API. The service may be temporarily unavailable. Wait a moment and try again.',
     );
   }
   if (!res.ok) {

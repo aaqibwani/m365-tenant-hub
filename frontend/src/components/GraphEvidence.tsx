@@ -1,6 +1,6 @@
 import type { ServiceSnapshot } from '@hub/shared';
 import { Link } from 'react-router-dom';
-import { Pill } from '../components';
+import { StatusChip } from '../components';
 
 const states = {
   ready: 'Ready', warming: 'Building history', incomplete: 'Incomplete', delayed: 'Delayed', unavailable: 'Unavailable',
@@ -26,7 +26,7 @@ export function GraphEvidence({ snapshots, overview = false }: { snapshots: Serv
         <article key={row.id}>
           <div className="evidence-heading">
             <h3>{overview ? <Link className="text-link" to={`/${row.service}`}>{row.title}</Link> : row.title}</h3>
-            {row.status !== 'in' && <Pill s={row.status} />}
+            {row.status !== 'in' && <StatusChip s={row.status} />}
             <span className="caption">{states[row.state]}</span>
           </div>
           <p>{row.detail}</p>

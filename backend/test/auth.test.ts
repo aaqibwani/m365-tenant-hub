@@ -1,7 +1,6 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type KeyLike } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { canTrace, makeAuthenticator } from '../src/auth';
-import { cfg } from '../src/config';
 
 const tid = '11111111-1111-1111-1111-111111111111';
 let privateKey: KeyLike;
@@ -23,23 +22,12 @@ const token = (claims: Record<string, unknown>, iss = `https://login.microsofton
     .sign(privateKey);
 
 describe('authenticate', () => {
-  it('requires both operator roles and explicit tenant enablement for delivery', async () => {
+  it('requires both Hub.Reader and Hub.TraceReader roles for delivery lookup', async () => {
     const user = await authenticate(`Bearer ${await token({ roles: ['Hub.Reader', 'Hub.TraceReader'] })}`);
-    expect(canTrace(user)).toBe(false);
-    cfg.GRAPH_INSIGHTS[tid] = ['I15'];
-    try {
-      expect(canTrace(user)).toBe(false);
-      cfg.GRAPH_INSIGHTS[tid] = ['defenderDelivery'];
-      expect(canTrace(user)).toBe(false);
-      cfg.GRAPH_INSIGHTS[tid] = ['I15', 'defenderDelivery'];
-      expect(canTrace(user)).toBe(true);
-      expect(canTrace({ ...user, tid: 'other' })).toBe(false);
-      expect(canTrace(await authenticate(`Bearer ${await token({})}`))).toBe(false);
-      await expect(authenticate(`Bearer ${await token({ roles: ['Hub.TraceReader'] })}`)).rejects.toMatchObject({ status: 403 });
-      await expect(authenticate(`Bearer ${await token({ roles: 'Hub.Reader,Hub.TraceReader' })}`)).rejects.toMatchObject({ status: 403 });
-    } finally {
-      delete cfg.GRAPH_INSIGHTS[tid];
-    }
+    expect(canTrace(user)).toBe(true);
+    expect(canTrace(await authenticate(`Bearer ${await token({})}`))).toBe(false);
+    await expect(authenticate(`Bearer ${await token({ roles: ['Hub.TraceReader'] })}`)).rejects.toMatchObject({ status: 403 });
+    await expect(authenticate(`Bearer ${await token({ roles: 'Hub.Reader,Hub.TraceReader' })}`)).rejects.toMatchObject({ status: 403 });
   });
 
   it('accepts a valid token and returns the tenant', async () => {

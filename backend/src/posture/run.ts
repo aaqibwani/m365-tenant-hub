@@ -1,5 +1,4 @@
 import type { PostureFinding, ServiceKey } from '@hub/shared';
-import { enabled } from '../config';
 import type { Graph } from '../graph';
 import { userActivityPath } from '../collectors/inventory';
 import { checks } from './catalog';
@@ -48,8 +47,8 @@ async function observe(check: PostureCheck, graph: Graph, now: number): Promise<
   }
 }
 
-export async function collectPosture(g: Graph, tid: string, service: ServiceKey, now = Date.now()) {
-  const active = checks.filter(check => check.service === service && enabled(tid, check.id));
+export async function collectPosture(g: Graph, _tid: string, service: ServiceKey, now = Date.now()) {
+  const active = checks.filter(check => check.service === service);
   const results: PostureFinding[] = [];
   for (let i = 0; i < active.length; i += 2) {
     results.push(...await Promise.all(active.slice(i, i + 2).map(check => observe(check, g, now))));

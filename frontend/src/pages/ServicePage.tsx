@@ -10,7 +10,7 @@ import { GraphEvidence } from '../components/GraphEvidence';
 import { HealthBoard } from '../components/HealthBoard';
 import { Posture, serviceStatus } from '../components/Posture';
 import {
-  Header, KpiCard, Table, StatePanel, Pill,
+  Header, KpiCard, DataTable, StatePanel, StatusChip,
 } from '../components';
 
 function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
@@ -134,7 +134,7 @@ export default function ServicePage() {
 
       {snapshot && !snapshot.pending && !snapshot.error && !snapshot.notImplemented && (
         <div className="service-summary">
-          <Pill s={status} />
+          <StatusChip s={status} />
           <span className="caption">
             {snapshot.kpis.length} indicators reported by this collector
           </span>
@@ -223,7 +223,7 @@ export default function ServicePage() {
 
           <div className="data-table-grid">
             {snapshot.tables.map((table) => (
-              <Table key={`${svc.key}-${table.title}`} t={table} />
+              <DataTable key={`${svc.key}-${table.title}`} t={table} />
             ))}
           </div>
         </section>

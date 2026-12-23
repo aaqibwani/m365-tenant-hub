@@ -1,6 +1,6 @@
 import type { DataTable, HealthIssueItem, HealthItems, MessageCenterItem } from '@hub/shared';
 import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StatusChip } from '../components';
 
 type SelectedItem =
@@ -65,12 +65,25 @@ export function HealthBoard({
   tables: DataTable[];
 }) {
   const [selected, setSelected] = useState<SelectedItem | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const data = healthItems ?? fallbackFromTables(tables);
+
+  const openItem = (item: SelectedItem) => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelected(item);
+  };
+
+  const closeDrawer = () => {
+    setSelected(null);
+    requestAnimationFrame(() => returnFocusRef.current?.focus());
+  };
 
   useEffect(() => {
     if (!selected) return;
+    closeBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelected(null);
+      if (e.key === 'Escape') closeDrawer();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -105,11 +118,11 @@ export function HealthBoard({
                         key={issue.id}
                         tabIndex={0}
                         className={isSelected ? 'row-selected' : undefined}
-                        onClick={() => setSelected({ kind: 'issue', item: issue })}
+                        onClick={() => openItem({ kind: 'issue', item: issue })}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelected({ kind: 'issue', item: issue });
+                            openItem({ kind: 'issue', item: issue });
                           }
                         }}
                       >
@@ -163,11 +176,11 @@ export function HealthBoard({
                         key={msg.id}
                         tabIndex={0}
                         className={isSelected ? 'row-selected' : undefined}
-                        onClick={() => setSelected({ kind: 'message', item: msg })}
+                        onClick={() => openItem({ kind: 'message', item: msg })}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelected({ kind: 'message', item: msg });
+                            openItem({ kind: 'message', item: msg });
                           }
                         }}
                       >
@@ -200,7 +213,7 @@ export function HealthBoard({
         <>
           <div
             className="detail-drawer-backdrop"
-            onClick={() => setSelected(null)}
+            onClick={closeDrawer}
             aria-hidden="true"
           />
           <aside
@@ -217,9 +230,10 @@ export function HealthBoard({
                 <h2>{selected.item.title}</h2>
               </div>
               <button
+                ref={closeBtnRef}
                 type="button"
                 className="icon-button"
-                onClick={() => setSelected(null)}
+                onClick={closeDrawer}
                 aria-label="Close details"
               >
                 <X size={18} aria-hidden="true" />

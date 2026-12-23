@@ -11,7 +11,7 @@ import { dashboardClient } from '../data/client';
 import { PostureSummary, serviceStatus } from '../components/Posture';
 import { ServiceLogo } from '../components/ServiceLogo';
 import {
-  Header, KPI_TONE, Pill, STATUS_LABEL, StatePanel, kpiAnchorId,
+  Header, KPI_TONE, StatusChip, STATUS_LABEL, StatePanel, kpiAnchorId,
 } from '../components';
 
 const label = (key: string) =>
@@ -255,7 +255,7 @@ export default function Overview() {
                       <div className="attention-content">
                         <div className="attention-title">
                           <strong>{label(snapshot.service)}: {title}</strong>
-                          <Pill s={status}>{STATUS_LABEL[status]}</Pill>
+                          <StatusChip s={status}>{STATUS_LABEL[status]}</StatusChip>
                         </div>
                         <p>{hint}</p>
                       </div>
@@ -298,7 +298,7 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
           </div>
         </Link>
         <div className="job-card-status">
-          <Pill s={unavailable ? 'in' : status}>{statusLabel}</Pill>
+          <StatusChip s={unavailable ? 'in' : status}>{statusLabel}</StatusChip>
         </div>
       </div>
 

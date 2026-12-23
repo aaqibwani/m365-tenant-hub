@@ -1,5 +1,5 @@
 import type { InsightEvidence, InsightResult, ServiceSnapshot } from '@hub/shared';
-import { cfg, enabled } from '../config';
+import { cfg } from '../config';
 
 type Id = InsightEvidence['id'];
 const titles: Record<Id, string> = {
@@ -22,8 +22,7 @@ export function unavailable(id: Id, action: string, incomplete = false): Insight
 }
 
 // Optional feeds must not take down the existing service snapshot or each other.
-export async function measure(tid: string, id: Id, run: () => Promise<InsightResult>): Promise<InsightResult[]> {
-  if (!enabled(tid, id)) return [];
+export async function measure(_tid: string, id: Id, run: () => Promise<InsightResult>): Promise<InsightResult[]> {
   try {
     return [await run()];
   } catch (err) {
@@ -43,29 +42,24 @@ export function freshSnapshot(s: ServiceSnapshot, now: number): boolean {
   return !s.error && !s.notImplemented && recent(s, now);
 }
 
-// Re-evaluate age and tenant opt-in at read time, including when the scheduler is offline.
-export function present(s: ServiceSnapshot, tid: string, now = Date.now()): ServiceSnapshot {
+// Re-evaluate age at read time, including when the scheduler is offline.
+export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): ServiceSnapshot {
   if (s.posture?.length) {
     // These reads run independently even if the base workload collector failed.
     const current = recent(s, now);
-    s = { ...s, posture: s.posture.filter(f => enabled(tid, f.id)).map(f => current ? f : {
+    s = { ...s, posture: s.posture.map(f => current ? f : {
       ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
       detail: 'The latest configuration check is out of date.', action: 'Refresh the service before acting.',
     }) };
   }
   if (!s.findings?.length) return s;
-  const findings = s.findings.filter(({ evidence }) => enabled(tid, evidence.id)).map((result): InsightResult => {
+  const findings = s.findings.map((result): InsightResult => {
     const { evidence } = result;
     if (!evidence.asOf && evidence.status === 'in' && !result.tables.length) return result;
     const age = now - Date.parse(evidence.asOf ?? '');
-    const maxAge = ['I06', 'I14'].includes(evidence.id) ? 72 * 3600_000 : Math.max(90, 2 * cfg.COLLECT_MINUTES) * 60_000;
+    const maxAge = ['I06', 'I14'].includes(evidence.id) ? 7 * 24 * 3600_000 : Math.max(90, 2 * cfg.COLLECT_MINUTES) * 60_000;
     if (freshSnapshot(s, now) && age >= 0 && age <= maxAge) {
-      if (evidence.id !== 'I07') return result;
-      return { ...result, evidence: {
-        ...evidence,
-        deviceContext: enabled(tid, 'I02') ? evidence.deviceContext : undefined,
-        auditContext: enabled(tid, 'intuneAudit') ? evidence.auditContext : undefined,
-      } };
+      return result;
     }
     return {
       evidence: { ...evidence, state: 'delayed', status: 'in', confidence: 'unknown',

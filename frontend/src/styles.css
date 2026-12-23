@@ -487,12 +487,6 @@ p { margin-top: 0; }
   letter-spacing: -0.02em;
 }
 
-.page-lead {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .page-tools {
   display: flex;
   flex-wrap: wrap;
@@ -521,102 +515,6 @@ p { margin-top: 0; }
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-}
-
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 24px;
-}
-
-.stat-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  padding: 20px;
-  border: none;
-  border-radius: 8px;
-  box-shadow: var(--shadow-card);
-  text-align: left;
-}
-
-button.stat-card {
-  width: 100%;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-}
-
-button.stat-card-action:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 32px rgba(12, 17, 24, 0.12);
-}
-
-button.stat-card-action:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 3px;
-}
-
-.stat-card-active {
-  box-shadow: 0 0 0 2px var(--blue), var(--shadow-card);
-}
-
-.stat-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  flex: 0 0 52px;
-  border-radius: 8px;
-  background: var(--blue-soft);
-  color: var(--blue);
-}
-
-.stat-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.stat-label {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.stat-value {
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
-}
-
-.stat-hint {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.stat-card.tone-danger .stat-icon {
-  background: rgba(239, 77, 86, 0.12);
-  color: var(--red);
-}
-
-.stat-card.tone-warning .stat-icon {
-  background: rgba(239, 181, 64, 0.15);
-  color: #9a5b00;
-}
-
-.stat-card.tone-success .stat-icon {
-  background: rgba(34, 183, 131, 0.12);
-  color: var(--green);
-}
-
-.stat-card.tone-primary .stat-icon {
-  background: var(--blue-soft);
-  color: var(--blue);
 }
 
 /* Buttons and inputs */
@@ -781,22 +679,8 @@ input::placeholder { color: #757575; }
   transition: color 0.15s ease;
 }
 
-.job-card-group {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.job-card-updated {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-
 .job-card-issues {
-  margin: 8px 0 0;
+  margin: 0;
   color: var(--red);
   font-size: 12px;
   font-weight: 600;

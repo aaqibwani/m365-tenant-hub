@@ -96,6 +96,7 @@ interface PurviewCache {
 
 const entraCache = new Map<string, EntraCache>();
 const purviewCache = new Map<string, PurviewCache>();
+const inflightPurview = new Map<string, Promise<{ entries: AuditLogEntry[]; status: AuditSourceStatus }>>();
 
 function pruneMap<V>(map: Map<string, V>) {
   if (map.size <= MAX_CACHE_KEYS) return;
@@ -106,6 +107,7 @@ function pruneMap<V>(map: Map<string, V>) {
 export function clearAuditCache() {
   entraCache.clear();
   purviewCache.clear();
+  inflightPurview.clear();
 }
 
 async function loadEntraAudits(
@@ -174,6 +176,25 @@ async function loadEntraAudits(
 }
 
 async function loadPurviewAudits(
+  g: Graph,
+  key: string,
+  sinceIso: string,
+  untilIso: string,
+  forceRefresh: boolean,
+  now: number,
+): Promise<{ entries: AuditLogEntry[]; status: AuditSourceStatus }> {
+  const existing = inflightPurview.get(key);
+  if (existing && !forceRefresh) return existing;
+
+  const task = runPurviewAuditQuery(g, key, sinceIso, untilIso, forceRefresh, now)
+    .finally(() => {
+      if (inflightPurview.get(key) === task) inflightPurview.delete(key);
+    });
+  inflightPurview.set(key, task);
+  return task;
+}
+
+async function runPurviewAuditQuery(
   g: Graph,
   key: string,
   sinceIso: string,

@@ -1,6 +1,5 @@
 import type { InsightResult } from '@hub/shared';
 import type { Graph } from '../graph';
-import { enabled } from '../config';
 import { kpi, na, safe } from '../collectors/kit';
 import { deviceKey, readPoints, savePoints } from './history';
 
@@ -148,7 +147,7 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
     ? `OS/version groups down at least 10 pp since ${new Date(previous.at).toISOString()}: ${drops}.`
     : `No comparable snapshots. ${rule}`;
   const hasFailures = cohorts.some(c => c.eligible > c.compliant);
-  const context = hasFailures && enabled(tid, 'I02') ? await blockContext(tid, noncompliant, now) : undefined;
+    const context = hasFailures ? await blockContext(tid, noncompliant, now) : undefined;
   const changes = audit && drops && previous ? await auditContext(g, previous.at, now) : undefined;
   return {
     evidence: {
