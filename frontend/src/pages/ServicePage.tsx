@@ -5,6 +5,7 @@ import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { dashboardClient, getConsentInfo } from '../data/client';
 import { safeConsentUrl } from '../msal';
+import { ChartSection } from '../components/Charts';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { GraphEvidence } from '../components/GraphEvidence';
 import { HealthBoard } from '../components/HealthBoard';
@@ -78,7 +79,7 @@ export default function ServicePage() {
   const me = useQuery({
     queryKey: ['me'],
     queryFn: () => getConsentInfo(),
-    enabled: !!svc && !!q.data?.error,
+    enabled: !!svc && !!q.data?.error && !dashboardClient.isDemo,
   });
 
   const refresh = useMutation({
@@ -199,10 +200,13 @@ export default function ServicePage() {
       {waiting && <StatePanel state="loading" />}
 
       {!q.error && snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
-        <ServiceMetrics key={svc.key} metrics={snapshot.kpis} />
+        <>
+          <ServiceMetrics key={svc.key} metrics={snapshot.kpis} />
+          <ChartSection charts={snapshot.charts} />
+        </>
       )}
 
-      {!q.error && svc.key === 'exchange' && snapshot?.deliveryLookup && <DeliveryLookup />}
+      {!q.error && svc.key === 'defender' && snapshot?.deliveryLookup && <DeliveryLookup />}
       {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
 
       {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (

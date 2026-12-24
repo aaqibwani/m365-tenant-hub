@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   SERVICES,
   type Kpi,
@@ -74,6 +74,7 @@ function issueSummary(snapshot: ServiceSnapshot) {
 
 export default function Overview() {
   const qc = useQueryClient();
+  const [showAllFindings, setShowAllFindings] = useState(false);
 
   const q = useQuery({
     queryKey: ['overview'],
@@ -91,7 +92,7 @@ export default function Overview() {
   const snaps = q.data?.services ?? EMPTY_SNAPS;
   const insights = q.data?.insights ?? [];
 
-  const attention = useMemo(() =>
+  const allAttention = useMemo(() =>
     snaps
       .flatMap((snapshot) => {
         const kpiItems = snapshot.kpis
@@ -116,9 +117,10 @@ export default function Overview() {
           }));
         return [...kpiItems, ...postureItems];
       })
-      .sort((a, b) => Number(b.status === 'cr') - Number(a.status === 'cr'))
-      .slice(0, 8),
+      .sort((a, b) => Number(b.status === 'cr') - Number(a.status === 'cr')),
   [snaps]);
+
+  const visibleAttention = showAllFindings ? allAttention : allAttention.slice(0, 8);
 
   const collectedAt = useMemo(() => {
     let latest: string | undefined;
@@ -160,7 +162,10 @@ export default function Overview() {
         <section className="insight-stack" aria-label="Correlated insights">
           {insights.map((insight) => (
             <article key={insight.id} className={`card insight-banner ${KPI_TONE[insight.severity]}`}>
-              <strong>{insight.title}</strong>
+              <div className="insight-banner-head">
+                <StatusChip s={insight.severity} />
+                <strong>{insight.title}</strong>
+              </div>
               <p>{insight.detail}</p>
             </article>
           ))}
@@ -221,12 +226,14 @@ export default function Overview() {
                 </p>
               </div>
               <span className="caption">
-                {attention.length} items
+                {allAttention.length > 8 && !showAllFindings
+                  ? `Showing 8 of ${allAttention.length}`
+                  : `${allAttention.length} ${allAttention.length === 1 ? 'item' : 'items'}`}
               </span>
             </div>
 
             <div className="card attention-card">
-              {attention.length === 0 ? (
+              {allAttention.length === 0 ? (
                 <div className="all-clear">
                   <CheckCircle2 size={22} />
                   <div>
@@ -237,36 +244,46 @@ export default function Overview() {
                   </div>
                 </div>
               ) : (
-                <div className="attention-list">
-                  {attention.map(({ id, snapshot, title, status, hint, path }) => (
-                    <article
-                      className="attention-item"
-                      key={id}
-                    >
-                      <Link
-                        className="attention-service-logo"
-                        to={path}
-                        aria-label={label(snapshot.service)}
+                <>
+                  <div className="attention-list">
+                    {visibleAttention.map(({ id, snapshot, title, status, hint, path }) => (
+                      <article
+                        className="attention-item"
+                        key={id}
                       >
-                        <ServiceLogo service={snapshot.service} size={36} />
-                      </Link>
-                      <div className="attention-content">
-                        <div className="attention-title">
-                          <strong>{label(snapshot.service)}: {title}</strong>
-                          <StatusChip s={status}>{STATUS_LABEL[status]}</StatusChip>
+                        <span className="attention-service-logo" aria-hidden="true">
+                          <ServiceLogo service={snapshot.service} size={36} />
+                        </span>
+                        <div className="attention-content">
+                          <div className="attention-title">
+                            <strong>{label(snapshot.service)}: {title}</strong>
+                            <StatusChip s={status}>{STATUS_LABEL[status]}</StatusChip>
+                          </div>
+                          <p>{hint}</p>
                         </div>
-                        <p>{hint}</p>
-                      </div>
-                      <Link
-                        className="text-link"
-                        to={path}
-                        aria-label={`View ${label(snapshot.service)}`}
+                        <Link
+                          className="text-link"
+                          to={path}
+                          aria-label={`View ${label(snapshot.service)}: ${title}`}
+                        >
+                          View <ArrowRight size={15} aria-hidden="true" />
+                        </Link>
+                      </article>
+                    ))}
+                  </div>
+                  {allAttention.length > 8 && (
+                    <div className="attention-footer">
+                      <button
+                        type="button"
+                        className="button secondary"
+                        aria-expanded={showAllFindings}
+                        onClick={() => setShowAllFindings((prev) => !prev)}
                       >
-                        View <ArrowRight size={15} aria-hidden="true" />
-                      </Link>
-                    </article>
-                  ))}
-                </div>
+                        {showAllFindings ? 'Show fewer' : `Show all (${allAttention.length})`}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </section>
@@ -276,12 +293,31 @@ export default function Overview() {
   );
 }
 
+function selectOverviewKpis(kpis: Kpi[]): Kpi[] {
+  const seen = new Set<Kpi>();
+  const picked: Kpi[] = [];
+  const add = (list: Kpi[]) => {
+    for (const kpi of list) {
+      if (picked.length >= 3) break;
+      if (!seen.has(kpi)) {
+        seen.add(kpi);
+        picked.push(kpi);
+      }
+    }
+  };
+  add(kpis.filter((kpi) => kpi.status === 'cr'));
+  add(kpis.filter((kpi) => kpi.status === 'wn'));
+  add(kpis.filter((kpi) => kpi.overview === true));
+  add(kpis);
+  return picked;
+}
+
 function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
   const { unavailable, status, statusLabel, waiting, failed } = snapshotState(snapshot);
   const issues = !unavailable ? issueSummary(snapshot) : null;
   const displayKpis: (Kpi | null)[] = unavailable
     ? [null, null, null]
-    : [...snapshot.kpis.slice(0, 3), null, null, null].slice(0, 3);
+    : [...selectOverviewKpis(snapshot.kpis), null, null, null].slice(0, 3);
   const servicePath = `/${snapshot.service}`;
 
   return (

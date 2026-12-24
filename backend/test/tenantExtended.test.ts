@@ -43,6 +43,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
     expect(out.healthItems?.messages).toHaveLength(2);
     expect(out.healthItems?.messages[0]?.body).toBe('Action required\nUpdate connectors.');
     expect(list).toHaveBeenCalledWith('/admin/serviceAnnouncement/messages?$top=100', 1);
+    expect(out.charts).toBeUndefined();
   });
 
   it('normalizes 0001-01-01 APNs sentinel, formats expired certs, and caps device sample paging in intune', async () => {
@@ -118,6 +119,45 @@ describe('health, intune, defender, and onedrive collectors', () => {
     expect(kpiOf(out, 'MALWARE emails')).toMatchObject({ value: '3', status: 'in', statusText: '30 days' });
     expect(kpiOf(out, 'SPOOF emails')).toMatchObject({ value: '11', status: 'in', statusText: '30 days' });
     expect(kpiOf(out, 'QUARANTINED emails')).toMatchObject({ value: '64', status: 'in', statusText: '30 days' });
+    expect(query).toContain('by Day = format_datetime');
+  });
+
+  it('aggregates daily Defender EmailEvents rows into 30-day timeseries charts and summed KPIs', async () => {
+    const day0 = dateOffset(0);
+    const day1 = dateOffset(-1);
+    const hunt = vi.fn(async () => [
+      { Day: day1, SPAM: 40, HSPM: 10, PHISH: 5, HPHISH: 2, MALWARE: 1, SPOOF: 3, QUARANTINED: 15 },
+      { Day: day0, SPAM: 60, HSPM: 15, PHISH: 8, HPHISH: 3, MALWARE: 0, SPOOF: 4, QUARANTINED: 25 },
+    ]);
+    const g = {
+      list: async () => [{ title: 'Inc 1', severity: 'high', createdDateTime: isoOffset(-1) }],
+      get: async () => ({
+        value: [{ title: 'Alert 1', severity: 'medium', serviceSource: 'microsoftDefenderForOffice365' }],
+      }),
+      hunt,
+    } as unknown as Graph;
+
+    const out = await defender(g, 't');
+    expect(kpiOf(out, 'SPAM emails').value).toBe('100');
+    expect(kpiOf(out, 'QUARANTINED emails').value).toBe('40');
+
+    const threatChart = out.charts?.find((c) => c.id === 'defender-email-threats-30d');
+    const quarantineChart = out.charts?.find((c) => c.id === 'defender-quarantined-30d');
+    const severityChart = out.charts?.find((c) => c.id === 'defender-severity-breakdown');
+
+    expect(threatChart?.kind).toBe('timeseries');
+    if (threatChart?.kind === 'timeseries') {
+      expect(threatChart.points).toHaveLength(30);
+      expect(threatChart.points[29]?.values.SPAM).toBe(60);
+      expect(threatChart.points[28]?.values.PHISH).toBe(5);
+      expect(threatChart.points[0]?.values.SPAM).toBe(0);
+    }
+    expect(quarantineChart?.kind).toBe('timeseries');
+    if (quarantineChart?.kind === 'timeseries') {
+      expect(quarantineChart.points).toHaveLength(30);
+      expect(quarantineChart.points[29]?.values.QUARANTINED).toBe(25);
+    }
+    expect(severityChart?.kind).toBe('bars');
   });
 
   it('degrades email threat KPIs when hunting returns malformed rows', async () => {
@@ -149,5 +189,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
     } as unknown as Graph, 't');
     expect(kpiOf(fresh, 'Accounts at 90% of quota or more').value).toBe('1');
     expect(kpiOf(fresh, 'Total storage used').value).toBe('9.0 GB');
+    expect(fresh.charts?.some((c) => c.id === 'onedrive-quota-distribution')).toBe(false);
+    expect(fresh.charts?.some((c) => c.id === 'onedrive-storage-activity')).toBe(true);
   });
 });

@@ -22,7 +22,81 @@ export interface DataTable {
   title: string;
   columns: string[];
   rows: string[][];
+  rowStatuses?: (Status | undefined)[];
 }
+
+export type ChartTone = 'primary' | 'danger' | 'warning' | 'success' | 'info' | 'muted' | 'purple' | 'teal';
+
+export interface ChartSeries {
+  key: string;
+  label: string;
+  tone: ChartTone;
+}
+
+export interface TimeSeriesChart {
+  id: string;
+  kind: 'timeseries';
+  variant: 'stacked-bar' | 'area' | 'line';
+  title: string;
+  subtitle?: string;
+  unit?: string;
+  compact?: boolean;
+  series: ChartSeries[];
+  points: {
+    label: string;
+    values: Record<string, number>;
+  }[];
+  referenceLine?: { label: string; value: number };
+}
+
+export interface BarChart {
+  id: string;
+  kind: 'bars';
+  orientation?: 'vertical' | 'horizontal';
+  title: string;
+  subtitle?: string;
+  unit?: string;
+  compact?: boolean;
+  items: {
+    label: string;
+    value: number;
+    secondaryValue?: number;
+    secondaryLabel?: string;
+    tone?: ChartTone;
+    detail?: string;
+  }[];
+}
+
+export interface ProgressListChart {
+  id: string;
+  kind: 'progress';
+  title: string;
+  subtitle?: string;
+  items: {
+    label: string;
+    value: number;
+    max: number;
+    valueText: string;
+    tone: ChartTone;
+    detail?: string;
+  }[];
+}
+
+export interface MetricGridChart {
+  id: string;
+  kind: 'metrics';
+  title: string;
+  subtitle?: string;
+  items: {
+    label: string;
+    value: string;
+    share?: string;
+    tone?: ChartTone;
+    detail?: string;
+  }[];
+}
+
+export type ServiceChart = TimeSeriesChart | BarChart | ProgressListChart | MetricGridChart;
 
 export interface InsightEvidence {
   id: 'I14' | 'I06' | 'I02' | 'I07' | 'I26';
@@ -42,6 +116,7 @@ export interface InsightResult {
   evidence: InsightEvidence;
   kpis: Kpi[];
   tables: DataTable[];
+  charts?: ServiceChart[];
 }
 
 /** Read-only observations, not Maester execution results or a compliance score. */
@@ -113,6 +188,7 @@ export interface ServiceSnapshot {
   collectedAt: string;
   kpis: Kpi[];
   tables: DataTable[];
+  charts?: ServiceChart[];
   error?: string;
   notImplemented?: boolean;
   pending?: boolean;

@@ -1,4 +1,5 @@
 import { useMsal } from '@azure/msal-react';
+import { Eye } from 'lucide-react';
 import { useState } from 'react';
 import { BrandMark } from '../components/BrandMark';
 import { apiScopes } from '../msal';
@@ -14,27 +15,53 @@ function MicrosoftGlyph() {
   );
 }
 
-export default function SignIn() {
+function MsalSignInAction({
+  onError,
+}: {
+  onError: (message: string) => void;
+}) {
   const { instance } = useMsal();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
 
   const signIn = async () => {
     setBusy(true);
-    setError('');
+    onError('');
     try {
       const result = await instance.loginPopup({ scopes: apiScopes });
       instance.setActiveAccount(result.account);
     } catch (e) {
       if ((e as { errorCode?: string })?.errorCode === 'user_cancelled') {
-        setError('');
+        onError('');
         return;
       }
-      setError((e as Error)?.message || 'Sign-in failed.');
+      onError((e as Error)?.message || 'Sign-in failed.');
     } finally {
       setBusy(false);
     }
   };
+
+  return (
+    <button
+      type="button"
+      className="button primary auth-submit"
+      onClick={signIn}
+      disabled={busy}
+    >
+      <MicrosoftGlyph />
+      {busy ? 'Signing in…' : 'Sign in with Microsoft'}
+    </button>
+  );
+}
+
+export default function SignIn({
+  onStartDemo,
+  msalError,
+}: {
+  onStartDemo: () => void;
+  msalError?: string | null;
+}) {
+  const [error, setError] = useState('');
+  const displayError = error || msalError || '';
 
   return (
     <div className="auth-page">
@@ -57,21 +84,40 @@ export default function SignIn() {
           <h1 className="auth-title">Sign in</h1>
           <p className="auth-lead">Use your organization&apos;s Microsoft 365 account.</p>
 
-          {error && (
+          {displayError && (
             <div className="auth-error" role="alert">
-              {error}
+              {displayError}
             </div>
           )}
 
+          {msalError ? (
+            <button
+              type="button"
+              className="button primary auth-submit"
+              disabled
+            >
+              <MicrosoftGlyph />
+              Sign in with Microsoft
+            </button>
+          ) : (
+            <MsalSignInAction onError={setError} />
+          )}
+
+          <div className="auth-divider" role="separator">
+            <span>or</span>
+          </div>
+
           <button
             type="button"
-            className="button primary auth-submit"
-            onClick={signIn}
-            disabled={busy}
+            className="button secondary auth-demo"
+            onClick={onStartDemo}
           >
-            <MicrosoftGlyph />
-            {busy ? 'Signing in…' : 'Sign in with Microsoft'}
+            <Eye size={17} aria-hidden="true" />
+            Try interactive demo
           </button>
+          <p className="auth-demo-note">
+            Explore sample tenant data without signing in or setting up an Entra app.
+          </p>
         </div>
 
         <p className="auth-footer">

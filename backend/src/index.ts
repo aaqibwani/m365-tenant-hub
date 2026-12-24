@@ -224,7 +224,7 @@ app.get<{ Params: { key: string } }>('/api/services/:key', async (req, reply) =>
   if (!SERVICES.some((s) => s.key === key)) return reply.code(404).send({ error: 'Unknown service' });
   const snap = await latest(tid, key);
   if (!snap) void collectAndStore(tid, key);
-  return { ...view(tid, key, snap), deliveryLookup: key === 'exchange' && canTrace(req.user) };
+  return { ...view(tid, key, snap), deliveryLookup: key === 'defender' && canTrace(req.user) };
 });
 
 app.post('/api/refresh', async (req, reply) => {

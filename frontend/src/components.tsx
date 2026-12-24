@@ -1,11 +1,19 @@
-import { useMsal } from '@azure/msal-react';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import {
   AlertTriangle, CircleSlash, Inbox, LockKeyhole,
   RefreshCw, Search,
 } from 'lucide-react';
 import type { DataTable, Kpi, Status } from '@hub/shared';
+
+export interface SessionInfo {
+  tenantName?: string;
+  displayName?: string;
+  username?: string;
+  isDemo: boolean;
+}
+
+export const SessionContext = createContext<SessionInfo>({ isDemo: false });
 
 export const STATUS_LABEL: Record<Status, string> = {
   cr: 'Action needed',
@@ -93,7 +101,7 @@ export function StatePanel({
   const defaults = STATE_DEFAULTS[state];
 
   return (
-    <div className={`state-panel ${state}`} role={state === 'failed' ? 'alert' : 'status'}>
+    <div className={`state-panel state-panel--${state} ${state}`} role={state === 'failed' ? 'alert' : 'status'}>
       <Icon size={22} aria-hidden="true" />
       <strong>{title ?? defaults.title}</strong>
       <p>{description ?? defaults.description}</p>
@@ -110,22 +118,46 @@ export const KPI_TONE: Record<Status, string> = {
 };
 
 export function KpiCard({ k }: { k: Kpi }) {
+  const raw = String(k.value ?? '').trim();
+  const isUnavailable = raw.toLowerCase() === 'n/a' || raw === '—' || raw === '-';
+  const isLongText = !isUnavailable && raw.length > 10;
+
   return (
-    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`} title={k.hint || undefined}>
+    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`}>
       <div className="kpi-heading">
-        <span className="caption">{k.label}</span>
+        <span className="caption kpi-label">{k.label}</span>
         <StatusChip status={k.status}>{k.statusText}</StatusChip>
       </div>
-      <strong className="kpi-value">{k.value}</strong>
+      <strong
+        className={`kpi-value${isUnavailable ? ' kpi-value--unavailable' : ''}${isLongText ? ' kpi-value--text' : ''}`}
+      >
+        {k.value}
+      </strong>
+      {k.hint && <p className="kpi-hint">{k.hint}</p>}
     </article>
   );
 }
 
+function isCompactCellToken(cell: string): boolean {
+  const trimmed = cell.trim();
+  if (!trimmed || trimmed.length > 22) return false;
+  return /^(?:\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?|high|medium|low|informational|active|resolved|healthy|review|action needed|ok|n\/a|—|\d[\d,.\s/%]*)$/i.test(trimmed);
+}
+
+function fallbackRowStatus(t: DataTable, row: string[]): Status | undefined {
+  if (t.title !== 'Licenses by SKU') return undefined;
+  const match = /^(\d+)\s+of\s+(\d+)$/.exec((row[1] ?? '').trim());
+  if (!match) return undefined;
+  const used = Number(match[1]);
+  const total = Number(match[2]);
+  return total > 0 && used * 10 > total * 9 ? 'cr' : undefined;
+}
+
 export function DataTable({ t }: { t: DataTable }) {
   const [search, setSearch] = useState('');
-  const filtered = t.rows.filter((row) =>
-    row.join(' ').toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = t.rows
+    .map((row, idx) => ({ row, status: t.rowStatuses?.[idx] ?? fallbackRowStatus(t, row) }))
+    .filter(({ row }) => row.join(' ').toLowerCase().includes(search.toLowerCase()));
 
   return (
     <section className="card table-card">
@@ -163,10 +195,12 @@ export function DataTable({ t }: { t: DataTable }) {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((row, index) => (
-                  <tr key={index}>
+                {filtered.map(({ row, status }, index) => (
+                  <tr key={index} className={status ? `table-row-${status}` : undefined}>
                     {row.map((cell, columnIndex) => (
-                      <td key={columnIndex}>{cell}</td>
+                      <td key={columnIndex} className={isCompactCellToken(cell) ? 'cell-nowrap' : undefined}>
+                        {cell}
+                      </td>
                     ))}
                   </tr>
                 ))}
@@ -206,13 +240,12 @@ export function Header({
   busy?: boolean;
   refreshDisabled?: boolean;
 }) {
-  const { instance, accounts } = useMsal();
+  const session = useContext(SessionContext);
   const { data: onboarding } = useQuery<{ tenantName?: string }>({
     queryKey: ['onboarding'],
     enabled: false,
   });
-  const account = instance.getActiveAccount() ?? accounts[0];
-  const tenantLabel = onboarding?.tenantName || fallbackTenantName(account?.username);
+  const tenantLabel = session.tenantName || onboarding?.tenantName || fallbackTenantName(session.username);
 
   const collected = at ? new Date(at) : null;
   const validDate = collected && !Number.isNaN(collected.getTime());

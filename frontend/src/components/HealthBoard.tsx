@@ -57,6 +57,9 @@ function fallbackFromTables(tables: DataTable[]): HealthItems {
   };
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function HealthBoard({
   healthItems,
   tables,
@@ -65,6 +68,7 @@ export function HealthBoard({
   tables: DataTable[];
 }) {
   const [selected, setSelected] = useState<SelectedItem | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const data = healthItems ?? fallbackFromTables(tables);
@@ -81,12 +85,46 @@ export function HealthBoard({
 
   useEffect(() => {
     if (!selected) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     closeBtnRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDrawer();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDrawer();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const drawer = drawerRef.current;
+        if (!drawer) return;
+        const focusables = Array.from(drawer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+          (el) => el.offsetParent !== null || el === closeBtnRef.current,
+        );
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (e.shiftKey) {
+          if (!active || active === first || !drawer.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !drawer.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [selected]);
 
   return (
@@ -117,6 +155,8 @@ export function HealthBoard({
                       <tr
                         key={issue.id}
                         tabIndex={0}
+                        aria-haspopup="dialog"
+                        aria-expanded={isSelected}
                         className={isSelected ? 'row-selected' : undefined}
                         onClick={() => openItem({ kind: 'issue', item: issue })}
                         onKeyDown={(e) => {
@@ -175,6 +215,8 @@ export function HealthBoard({
                       <tr
                         key={msg.id}
                         tabIndex={0}
+                        aria-haspopup="dialog"
+                        aria-expanded={isSelected}
                         className={isSelected ? 'row-selected' : undefined}
                         onClick={() => openItem({ kind: 'message', item: msg })}
                         onKeyDown={(e) => {
@@ -217,22 +259,23 @@ export function HealthBoard({
             aria-hidden="true"
           />
           <aside
+            ref={drawerRef}
             className="detail-drawer"
             role="dialog"
             aria-modal="true"
-            aria-label={selected.kind === 'issue' ? 'Service health details' : 'Message center details'}
+            aria-labelledby="health-drawer-title"
           >
             <div className="detail-drawer-header">
               <div>
                 <span className="caption">
                   {selected.kind === 'issue' ? 'Service health' : 'Message center'} · {selected.item.id}
                 </span>
-                <h2>{selected.item.title}</h2>
+                <h2 id="health-drawer-title">{selected.item.title}</h2>
               </div>
               <button
                 ref={closeBtnRef}
                 type="button"
-                className="icon-button"
+                className="icon-btn"
                 onClick={closeDrawer}
                 aria-label="Close details"
               >

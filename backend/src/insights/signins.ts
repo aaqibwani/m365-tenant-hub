@@ -1,4 +1,4 @@
-import type { InsightResult } from '@hub/shared';
+import type { InsightResult, ServiceChart } from '@hub/shared';
 import type { Graph } from '../graph';
 import { deviceKey, readPoints, savePoints } from './history';
 
@@ -175,6 +175,54 @@ function pending(
   };
 }
 
+function buildSignInTrendChart(points: Point[], history: Point[], end: number): ServiceChart[] {
+  const recentCutoff = end - DAY;
+  const combined = [...history.filter((p) => p.at >= recentCutoff), ...points]
+    .sort((a, b) => a.at - b.at);
+  const byBucket = new Map<number, { attempts: number; failures: number }>();
+  for (const pt of combined) {
+    let attempts = 0;
+    let failures = 0;
+    for (const app of pt.data) {
+      attempts += app.attempts;
+      for (const n of Object.values(app.usersByError)) failures += n;
+    }
+    if (attempts > 0) byBucket.set(pt.at, { attempts, failures });
+  }
+  const seriesPoints = [...byBucket.entries()]
+    .sort(([a], [b]) => a - b)
+    .slice(-24)
+    .map(([at, v]) => ({
+      label: new Date(at).toISOString().slice(11, 16),
+      values: { failureRate: Number(((100 * v.failures) / v.attempts).toFixed(2)) },
+    }));
+  if (seriesPoints.length < 2) return [];
+
+  let baseAttempts = 0;
+  let baseFailures = 0;
+  for (const pt of history) {
+    if (pt.at >= recentCutoff) continue;
+    for (const app of pt.data) {
+      baseAttempts += app.attempts;
+      for (const n of Object.values(app.usersByError)) baseFailures += n;
+    }
+  }
+  const baselinePct = baseAttempts > 0 ? Number(((100 * baseFailures) / baseAttempts).toFixed(2)) : undefined;
+
+  return [{
+    id: 'entra-signin-failure-trend',
+    kind: 'timeseries',
+    variant: 'line',
+    compact: true,
+    title: 'Interactive sign-in failure rate (UTC)',
+    subtitle: '15-minute failure rate across eligible apps vs. historical baseline',
+    unit: '%',
+    series: [{ key: 'failureRate', label: 'Failure rate', tone: 'warning' }],
+    points: seriesPoints,
+    ...(baselinePct !== undefined ? { referenceLine: { label: `28d avg (${baselinePct}%)`, value: baselinePct } } : {}),
+  }];
+}
+
 export async function signInClusters(g: Graph, tid: string, now = Date.now()): Promise<InsightResult> {
   // Hold back one full quarter for ingestion. Rebuild the last hour on every
   // 30-minute poll so a run straddling polls is checked and late rows replace, not add.
@@ -220,6 +268,7 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
       return pending('incomplete', 'Unidentified failures prevent a complete comparison.',
         'Check user ID availability in Entra sign-in logs.', coverage, asOf);
     }
+    const charts = buildSignInTrendChart(points, history, end);
     const status = matches.length ? 'wn' : 'ok';
     const detail = `${matches.length} app/error clusters in the last measured hour. Each needs ≥100 attempts, ≥10 affected users and ≥2× the 28-day same-hour rate in both 15-minute windows.`;
     return {
@@ -228,6 +277,7 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
         action: matches.length ? 'Review these apps and error codes in Entra sign-in logs.' : 'Continue monitoring interactive sign-ins.',
       },
       kpis: [{ label: title, value: String(matches.length), status, statusText: matches.length ? 'Review' : 'None detected', hint: detail }],
+      charts,
       tables: matches.length ? [{
         title: 'Sustained failures by application and error',
         columns: ['Application ID', 'Error', 'Start (UTC)', 'Users/attempts 1', 'Users/attempts 2', 'Rates 1 / 2', 'Baseline 1 / 2'],

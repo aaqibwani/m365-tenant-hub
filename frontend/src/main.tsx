@@ -13,40 +13,28 @@ document.documentElement.setAttribute('data-color-mode', readStoredColorMode());
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } });
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
-function renderInitError(message: string) {
-  root.render(
-    <main className="main">
-      <section className="card err" role="alert">
-        <h1>Unable to start application</h1>
-        <p>{message}</p>
-        <button className="button primary" type="button" onClick={() => window.location.reload()}>
-          Reload page
-        </button>
-      </section>
-    </main>,
+function renderApp(msalError?: string | null) {
+  const tree = (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <ThemeProvider>
+          <App msalError={msalError} />
+        </ThemeProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
   );
+
+  root.render(msalError ? tree : <MsalProvider instance={msal}>{tree}</MsalProvider>);
 }
 
 if (msalConfigError) {
-  renderInitError(msalConfigError);
+  renderApp(msalConfigError);
 } else {
   msal
     .initialize()
-    .then(() => {
-      root.render(
-        <MsalProvider instance={msal}>
-          <QueryClientProvider client={queryClient}>
-            <BrowserRouter>
-              <ThemeProvider>
-                <App />
-              </ThemeProvider>
-            </BrowserRouter>
-          </QueryClientProvider>
-        </MsalProvider>,
-      );
-    })
+    .then(() => renderApp(null))
     .catch((err: unknown) => {
-      renderInitError(
+      renderApp(
         err instanceof Error && err.message
           ? `Sign-in could not be initialized: ${err.message}`
           : 'Sign-in could not be initialized. Please reload and try again.',

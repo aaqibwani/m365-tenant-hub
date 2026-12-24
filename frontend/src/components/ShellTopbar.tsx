@@ -12,10 +12,12 @@ export function ShellTopbar({
   displayName,
   username,
   onSignOut,
+  signOutLabel = 'Sign out',
 }: {
   displayName?: string;
   username?: string;
   onSignOut: () => void;
+  signOutLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -89,7 +91,7 @@ export function ShellTopbar({
               className="user-menu-signout"
               onClick={signOut}
             >
-              Sign out
+              {signOutLabel}
             </button>
           </div>
         )}

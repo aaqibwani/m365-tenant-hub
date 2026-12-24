@@ -1,4 +1,4 @@
-import type { InsightResult } from '@hub/shared';
+import type { InsightResult, ServiceChart } from '@hub/shared';
 import { REPORT_MAX_AGE_DAYS } from '../collectors/inventory';
 import { kpi, na } from '../collectors/kit';
 import { deviceKey, readPoints, savePoints } from './history';
@@ -218,9 +218,30 @@ export async function capacity(
     state === 'incomplete' ? 'Check identifiers and quota values; wait for stable measurements.' :
     state === 'warming' ? 'Collect at least 10 distinct report dates in 14 days.' : 'Continue monitoring daily usage.';
   const coverage = `${labels.size}/${total} usable rows; ${enough} with ≥${MIN_DATES} dates in ${WINDOW} days`;
+  const charts: ServiceChart[] = [];
+  if (!mailbox && history.length >= 2) {
+    const pointsSeries = history.map(({ at, data }) => {
+      const totalBytes = Object.values(data).reduce((sum, m) => sum + (Number.isFinite(m.used) && m.used >= 0 ? m.used : 0), 0);
+      return {
+        label: new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+        values: { usedGb: Number((totalBytes / 1024 ** 3).toFixed(1)) },
+      };
+    });
+    charts.push({
+      id: `capacity-trend-${service}`,
+      kind: 'timeseries',
+      variant: 'area',
+      title: 'SharePoint storage trend (14 days)',
+      subtitle: 'Observed daily total storage across tracked usage reports',
+      unit: 'GB',
+      series: [{ key: 'usedGb', label: 'Storage used', tone: 'primary' }],
+      points: pointsSeries,
+    });
+  }
   return {
     evidence: { id, title, state, asOf, coverage, confidence: hasCount || projected ? 'medium' : 'unknown', action, detail, status },
     kpis: [kpi(label, hasCount ? review : 'n/a', status, review ? 'Review' : state, detail)],
+    charts,
     tables: [{
       title: `${title} · estimates from ${asOf!.slice(0, 10)}`,
       columns: [mailbox ? 'Mailbox' : 'Site', 'Used', 'Median growth/day',

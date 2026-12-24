@@ -1,4 +1,4 @@
-import type { InsightResult } from '@hub/shared';
+import type { ChartTone, InsightResult, ServiceChart } from '@hub/shared';
 import type { Graph } from '../graph';
 import { kpi, na, safe } from '../collectors/kit';
 import { deviceKey, readPoints, savePoints } from './history';
@@ -113,11 +113,12 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
 
   const { groups, noncompliant, stale, unknown, ungrouped, eligible } = aggregate(devices, tid, now);
   // Store even an empty cohort list: a missing cohort must break its comparison chain.
-  const history = await safe(async () => {
-    const points = await readPoints<Cohort[]>(tid, 'compliance', now - DAY, now);
+  const fullHistory = await safe(async () => {
+    const points = await readPoints<Cohort[]>(tid, 'compliance', now - 14 * DAY, now);
     await savePoints(tid, 'compliance', [{ at: now, data: [...groups.values()] }]);
     return points;
   });
+  const history = fullHistory ? fullHistory.filter((p) => p.at >= now - DAY) : null;
   const previous = history?.at(-1);
   const baseline = new Map(previous?.data.map(c => [key(c.os, c.version), c]));
   const comparisons = [];
@@ -147,14 +148,101 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
     ? `OS/version groups down at least 10 pp since ${new Date(previous.at).toISOString()}: ${drops}.`
     : `No comparable snapshots. ${rule}`;
   const hasFailures = cohorts.some(c => c.eligible > c.compliant);
-    const context = hasFailures ? await blockContext(tid, noncompliant, now) : undefined;
+  const context = hasFailures ? await blockContext(tid, noncompliant, now) : undefined;
   const changes = audit && drops && previous ? await auditContext(g, previous.at, now) : undefined;
+
+  const charts: ServiceChart[] = [];
+  if (fullHistory?.length) {
+    const byDay = new Map<string, { eligible: number; compliant: number }>();
+    for (const pt of [...fullHistory, { at: now, data: cohorts }]) {
+      const day = new Date(pt.at).toISOString().slice(0, 10);
+      const tot = pt.data.reduce((s, c) => s + c.eligible, 0);
+      const comp = pt.data.reduce((s, c) => s + c.compliant, 0);
+      if (tot > 0) byDay.set(day, { eligible: tot, compliant: comp });
+    }
+    const dayPoints = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
+    if (dayPoints.length >= 2) {
+      charts.push({
+        id: 'intune-compliance-trend',
+        kind: 'timeseries',
+        variant: 'line',
+        compact: true,
+        title: 'Overall compliance rate trend',
+        subtitle: 'Daily percentage of eligible Intune devices reporting compliant',
+        unit: '%',
+        series: [{ key: 'compliancePct', label: 'Compliance', tone: 'success' }],
+        points: dayPoints.map(([day, v]) => ({
+          label: new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+          values: { compliancePct: Number(((100 * v.compliant) / v.eligible).toFixed(1)) },
+        })),
+      });
+    }
+  }
+
+  let sync24h = 0, sync7d = 0, sync30d = 0, syncOld = 0;
+  for (const d of devices) {
+    const s = Date.parse(text(d?.lastSyncDateTime));
+    if (!Number.isFinite(s) || s > now) continue;
+    const ageMs = now - s;
+    if (ageMs <= DAY) sync24h++;
+    else if (ageMs <= 7 * DAY) sync7d++;
+    else if (ageMs <= 30 * DAY) sync30d++;
+    else syncOld++;
+  }
+  if (sync24h + sync7d + sync30d + syncOld > 0) {
+    charts.push({
+      id: 'intune-sync-freshness',
+      kind: 'bars',
+      orientation: 'vertical',
+      compact: true,
+      title: 'Managed device sync freshness',
+      subtitle: 'Time since last Intune check-in across managed devices',
+      items: [
+        { label: '<24h', value: sync24h, tone: 'success' },
+        { label: '1–7d', value: sync7d, tone: 'info' },
+        { label: '7–30d', value: sync30d, tone: sync30d ? 'warning' : 'muted' },
+        { label: '>30d', value: syncOld, tone: syncOld ? 'danger' : 'muted' },
+      ],
+    });
+  }
+
+  if (cohorts.length > 0) {
+    const compareMap = new Map(comparisons.map((c) => [key(c.current.os, c.current.version), c]));
+    const osItems = [...cohorts]
+      .sort((a, b) => rate(a) - rate(b) || b.eligible - a.eligible)
+      .slice(0, 8)
+      .map((c) => {
+        const curPct = Number(rate(c).toFixed(1));
+        const cmp = compareMap.get(key(c.os, c.version));
+        const prevPct = cmp ? Number(rate(cmp.prior).toFixed(1)) : undefined;
+        const deltaStr = cmp ? ` · ${cmp.delta >= 0 ? '+' : ''}${cmp.delta.toFixed(1)} pp` : '';
+        const tone: ChartTone = cmp?.drop || curPct < 80 ? 'danger' : curPct < 95 ? 'warning' : 'success';
+        return {
+          label: `${c.os} ${c.version}`,
+          value: curPct,
+          ...(prevPct !== undefined ? { secondaryValue: prevPct, secondaryLabel: 'Previous' } : {}),
+          tone,
+          detail: `${c.compliant}/${c.eligible} compliant${deltaStr}`,
+        };
+      });
+    charts.push({
+      id: 'intune-os-compliance',
+      kind: 'bars',
+      orientation: 'horizontal',
+      title: 'Device compliance by OS & version',
+      subtitle: 'Percentage of recently synced devices compliant (marker shows prior snapshot)',
+      unit: '%',
+      items: osItems,
+    });
+  }
+
   return {
     evidence: {
       id: 'I07', title, state, status, asOf: new Date(now).toISOString(), coverage, action,
       confidence: ready ? 'medium' : 'unknown', detail, deviceContext: context, auditContext: changes,
     },
     kpis: [ready ? kpi(label, drops, status, drops ? 'Review' : 'No regression', rule) : na(label, action)],
+    charts,
     tables: ready ? [{
       title: 'Fresh device compliance by OS version',
       columns: ['OS', 'Version', 'Previous eligible', 'Eligible', 'Previous', 'Current', 'Change', 'Regression'],

@@ -103,11 +103,13 @@ describe('tenant collectors', () => {
 
   it('counts SKUs that are nearly out of seats and ignores unlimited plans', async () => {
     const sku = (name: string, enabled: number, used: number) => ({ skuPartNumber: name, prepaidUnits: { enabled }, consumedUnits: used });
-    const g = fakeGraph({ '/subscribedSkus': [sku('E5', 100, 98), sku('FREE', 10_000_000, 5), sku('F3', 100, 50)] });
+    const g = fakeGraph({ '/subscribedSkus': [sku('E5', 100, 98), sku('E3', 100, 90), sku('FREE', 10_000_000, 5), sku('F3', 100, 50)] });
     const out = await licensing(g, 't');
     expect(kpiOf(out, 'SKUs nearly out of seats').value).toBe('1');
-    expect(kpiOf(out, 'Unassigned seats').value).toBe('52');
-    expect(out.tables[0].rows).toHaveLength(2);
+    expect(kpiOf(out, 'Unassigned seats').value).toBe('62');
+    expect(out.charts).toBeUndefined();
+    expect(out.tables[0].rows).toHaveLength(3);
+    expect(out.tables[0].rowStatuses).toEqual(['cr', undefined, undefined]);
   });
 
   it('blanks one KPI when a permission is missing instead of failing the page', async () => {

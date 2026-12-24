@@ -65,12 +65,14 @@ export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): Ser
       evidence: { ...evidence, state: 'delayed', status: 'in', confidence: 'unknown',
         deviceContext: undefined, auditContext: undefined,
         detail: 'The latest observation is out of date.', action: 'Check the source refresh before acting.' },
-      kpis: [], tables: [],
+      kpis: [], tables: [], charts: [],
     };
   });
+  const mergedCharts = [...findings.flatMap((f) => f.charts ?? []), ...(s.charts ?? [])];
   return {
     ...s, findings,
     kpis: [...s.kpis, ...findings.flatMap((f) => f.kpis)],
     tables: [...s.tables, ...findings.flatMap((f) => f.tables)],
+    ...(mergedCharts.length ? { charts: mergedCharts } : {}),
   };
 }

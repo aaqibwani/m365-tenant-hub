@@ -1,15 +1,15 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
 import { Activity, LayoutDashboard, ScrollText, ShieldCheck } from 'lucide-react';
-import { Fragment, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
-import { Link, NavLink, Route, Routes, useSearchParams } from 'react-router-dom';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { Link, NavLink, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { dashboardClient } from './data/client';
+import { isDemoMode, setDemoMode, subscribeDemoMode } from './data/client';
 import { BrandMark } from './components/BrandMark';
 import { ServiceLogo } from './components/ServiceLogo';
 import { ShellTopbar } from './components/ShellTopbar';
-import { StatePanel } from './components';
+import { SessionContext, StatePanel } from './components';
 import SignIn from './pages/SignIn';
 
 const Overview = lazy(() => import('./pages/Overview'));
@@ -33,7 +33,15 @@ function RouteFallback() {
   return <StatePanel state="loading" />;
 }
 
-function TenantGate({ children }: { children: (props: { onSignOut: () => void; setupWarning?: string }) => ReactNode }) {
+interface TenantGateRenderProps {
+  onSignOut: () => void;
+  setupWarning?: string;
+  displayName?: string;
+  username?: string;
+  tenantName?: string;
+}
+
+function TenantGate({ children }: { children: (props: TenantGateRenderProps) => ReactNode }) {
   const { instance, accounts } = useMsal();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -138,7 +146,17 @@ function TenantGate({ children }: { children: (props: { onSignOut: () => void; s
     ? 'Could not refresh organization setup status. Showing your last verified session.'
     : undefined;
 
-  return <>{children({ onSignOut: signOut, setupWarning })}</>;
+  return (
+    <>
+      {children({
+        onSignOut: signOut,
+        setupWarning,
+        displayName: account?.name,
+        username: account?.username,
+        tenantName: setup.tenantName,
+      })}
+    </>
+  );
 }
 
 function NotFound() {
@@ -152,101 +170,180 @@ function NotFound() {
   );
 }
 
-function Shell({ onSignOut, setupWarning }: { onSignOut: () => void; setupWarning?: string }) {
-  const { instance, accounts } = useMsal();
-  const account = instance.getActiveAccount() ?? accounts[0];
+function Shell({
+  onSignOut,
+  setupWarning,
+  isDemo = false,
+  displayName,
+  username,
+  tenantName,
+}: {
+  onSignOut: () => void;
+  setupWarning?: string;
+  isDemo?: boolean;
+  displayName?: string;
+  username?: string;
+  tenantName?: string;
+}) {
+  const session = useMemo(
+    () => ({ isDemo, displayName, username, tenantName }),
+    [isDemo, displayName, username, tenantName],
+  );
 
   return (
-    <div className="app">
-      <aside className="side">
-        <div className="brand">
-          <BrandMark plain />
-          <span className="brand-name">M365 Tenant Hub</span>
+    <SessionContext.Provider value={session}>
+      <div className="app">
+        <aside className="side">
+          <div className="brand">
+            <BrandMark plain />
+            <span className="brand-name">M365 Tenant Hub</span>
+          </div>
+
+          <nav className="nav" aria-label="Services">
+            <div className="lbl">Main</div>
+            <NavLink to="/" end className={active}>
+              <LayoutDashboard aria-hidden="true" />
+              <span>Overview</span>
+            </NavLink>
+            <NavLink to="/insights" className={active}>
+              <Activity aria-hidden="true" />
+              <span>Insights</span>
+            </NavLink>
+            <NavLink to="/audit-log" className={active}>
+              <ScrollText aria-hidden="true" />
+              <span>Audit log</span>
+            </NavLink>
+            <NavLink to="/configuration-checks" className={active}>
+              <ShieldCheck aria-hidden="true" />
+              <span>Configuration checks</span>
+            </NavLink>
+
+            {groups.map((group) => (
+              <Fragment key={group}>
+                <div className="lbl">{group}</div>
+                {SERVICES.filter((service) => service.group === group).map((service) => (
+                  <NavLink
+                    key={service.key}
+                    to={`/${service.key}`}
+                    className={active}
+                  >
+                    <span className="nav-service-logo" aria-hidden="true">
+                      <ServiceLogo service={service.key} size={20} />
+                    </span>
+                    <span>{service.label}</span>
+                  </NavLink>
+                ))}
+              </Fragment>
+            ))}
+          </nav>
+        </aside>
+
+        <div className="content">
+          <ShellTopbar
+            displayName={displayName}
+            username={username}
+            onSignOut={onSignOut}
+            signOutLabel={isDemo ? 'Exit demo' : 'Sign out'}
+          />
+
+          {isDemo && (
+            <div className="demo-banner" role="status">
+              <span>
+                <strong>Demo mode</strong> — exploring sample data for Contoso Electronics. No sign-in or tenant permissions required.
+              </span>
+              <button type="button" className="demo-banner-exit" onClick={onSignOut}>
+                Exit demo &amp; sign in
+              </button>
+            </div>
+          )}
+          {setupWarning && (
+            <div className="setup-warning-banner" role="alert">{setupWarning}</div>
+          )}
+          <main className="main">
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Overview />} />
+                <Route path="/insights" element={<Insights />} />
+                <Route path="/audit-log" element={<AuditLog />} />
+                <Route path="/configuration-checks" element={<ConfigurationChecks />} />
+                <Route path="/:key" element={<ServicePage />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
+          </main>
         </div>
-
-        <nav className="nav" aria-label="Services">
-          <div className="lbl">Main</div>
-          <NavLink to="/" end className={active}>
-            <LayoutDashboard aria-hidden="true" />
-            <span>Overview</span>
-          </NavLink>
-          <NavLink to="/insights" className={active}>
-            <Activity aria-hidden="true" />
-            <span>Insights</span>
-          </NavLink>
-          <NavLink to="/audit-log" className={active}>
-            <ScrollText aria-hidden="true" />
-            <span>Audit log</span>
-          </NavLink>
-          <NavLink to="/configuration-checks" className={active}>
-            <ShieldCheck aria-hidden="true" />
-            <span>Configuration checks</span>
-          </NavLink>
-
-          {groups.map((group) => (
-            <Fragment key={group}>
-              <div className="lbl">{group}</div>
-              {SERVICES.filter((service) => service.group === group).map((service) => (
-                <NavLink
-                  key={service.key}
-                  to={`/${service.key}`}
-                  className={active}
-                >
-                  <span className="nav-service-logo" aria-hidden="true">
-                    <ServiceLogo service={service.key} size={20} />
-                  </span>
-                  <span>{service.label}</span>
-                </NavLink>
-              ))}
-            </Fragment>
-          ))}
-        </nav>
-      </aside>
-
-      <div className="content">
-        <ShellTopbar
-          displayName={account?.name}
-          username={account?.username}
-          onSignOut={onSignOut}
-        />
-
-        {dashboardClient.isDemo && (
-          <div className="demo-banner" role="status">Demo mode: showing sample tenant data.</div>
-        )}
-        {setupWarning && (
-          <div className="setup-warning-banner" role="alert">{setupWarning}</div>
-        )}
-        <main className="main">
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              <Route path="/" element={<Overview />} />
-              <Route path="/insights" element={<Insights />} />
-              <Route path="/audit-log" element={<AuditLog />} />
-              <Route path="/configuration-checks" element={<ConfigurationChecks />} />
-              <Route path="/:key" element={<ServicePage />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </Suspense>
-        </main>
       </div>
-    </div>
+    </SessionContext.Provider>
   );
 }
 
-export default function App() {
+function MsalGate({ onStartDemo }: { onStartDemo: () => void }) {
   return (
     <>
       <UnauthenticatedTemplate>
-        <SignIn />
+        <SignIn onStartDemo={onStartDemo} />
       </UnauthenticatedTemplate>
 
       <AuthenticatedTemplate>
         <TenantGate>
-          {({ onSignOut, setupWarning }) => (
-            <Shell onSignOut={onSignOut} setupWarning={setupWarning} />
+          {({ onSignOut, setupWarning, displayName, username, tenantName }) => (
+            <Shell
+              onSignOut={onSignOut}
+              setupWarning={setupWarning}
+              displayName={displayName}
+              username={username}
+              tenantName={tenantName}
+            />
           )}
         </TenantGate>
       </AuthenticatedTemplate>
     </>
   );
+}
+
+export default function App({ msalError }: { msalError?: string | null }) {
+  const demo = useSyncExternalStore(subscribeDemoMode, isDemoMode);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    if (searchParams.get('demo') !== 'true') return;
+    setDemoMode(true);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('demo');
+      return next;
+    }, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const startDemo = useCallback(() => {
+    queryClient.clear();
+    setDemoMode(true);
+    navigate('/', { replace: true });
+  }, [queryClient, navigate]);
+
+  const exitDemo = useCallback(() => {
+    queryClient.clear();
+    setDemoMode(false);
+    navigate('/', { replace: true });
+  }, [queryClient, navigate]);
+
+  if (demo) {
+    return (
+      <Shell
+        isDemo
+        displayName="Demo Operator"
+        username="demo@contoso.com"
+        tenantName="Contoso Electronics"
+        onSignOut={exitDemo}
+      />
+    );
+  }
+
+  if (msalError) {
+    return <SignIn onStartDemo={startDemo} msalError={msalError} />;
+  }
+
+  return <MsalGate onStartDemo={startDemo} />;
 }

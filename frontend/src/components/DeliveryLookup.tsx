@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { DeliveryInput, DeliveryResult } from '@hub/shared';
-import { api } from '../api';
+import { dashboardClient } from '../data/client';
 
 const messages = {
   ambiguous: 'More than one match. Narrow the time range.',
@@ -44,7 +44,7 @@ export function DeliveryLookup() {
     };
     setBusy(true);
     try {
-      setResult(await api<DeliveryResult>('/delivery', 'POST', input));
+      setResult(await dashboardClient.lookupDelivery(input));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Lookup failed.');
     } finally {

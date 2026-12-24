@@ -30,6 +30,8 @@ describe('purview collector', () => {
     expect(kpiOf(out, 'Open eDiscovery cases').value).toBe('2');
     expect(kpiOf(out, 'eDiscovery cases open over a year').value).toBe('1');
     expect(out.tables[0].rows).toEqual([['PCI leak', '1'], ['Untitled alert', '1']]);
+    expect(out.charts?.some((c) => c.id === 'purview-dlp-severity')).toBe(true);
+    expect(out.charts?.some((c) => c.id === 'purview-dlp-backlog-age')).toBe(true);
   });
 
   it('reports n/a independently when either permission is denied', async () => {

@@ -1,6 +1,7 @@
+import type { ChartTone, ServiceChart } from '@hub/shared';
 import { z } from 'zod';
 import type { Graph } from '../graph';
-import { daysLeft, kpi, level, na, safe, type Collector } from './kit';
+import { daysLeft, kpi, level, na, pct, safe, type Collector } from './kit';
 import { userInventory } from './inventory';
 import { compliance } from '../insights/compliance';
 import { measure } from '../insights/evidence';
@@ -23,8 +24,81 @@ export const entra: Collector = async (g, tid) => {
     .sort((a, b) => Number(b.isAdmin) - Number(a.isAdmin))
     .slice(0, 8)
     .map((u) => [String(u.userPrincipalName ?? u.userDisplayName), u.isAdmin ? 'Yes' : 'No']);
+
+  const charts: ServiceChart[] = [];
+  if (apps !== null && creds.length > 0) {
+    let expired = 0, d7 = 0, d30 = 0, d90 = 0, later = 0;
+    for (const c of creds) {
+      if (!Number.isFinite(c.left)) continue;
+      if (c.left <= 0) expired++;
+      else if (c.left <= 7) d7++;
+      else if (c.left <= 30) d30++;
+      else if (c.left <= 90) d90++;
+      else later++;
+    }
+    charts.push({
+      id: 'entra-credential-expiry',
+      kind: 'bars',
+      orientation: 'vertical',
+      compact: true,
+      title: 'App credential expiry timeline',
+      subtitle: `${creds.length} secrets and certificates across ${apps.length} app registrations`,
+      items: [
+        { label: 'Expired', value: expired, tone: expired ? 'danger' : 'muted' },
+        { label: '1–7d', value: d7, tone: d7 ? 'danger' : 'muted' },
+        { label: '8–30d', value: d30, tone: d30 ? 'warning' : 'muted' },
+        { label: '31–90d', value: d90, tone: 'info' },
+        { label: '>90d', value: later, tone: 'success' },
+      ],
+    });
+  }
+
+  const totalUsers = Number(inventory.find((k) => k.label === 'Total users')?.value);
+  if (Number.isFinite(totalUsers) && totalUsers > 0) {
+    const activeKpi = inventory.find((k) => k.label === 'Active users');
+    const disabledUsers = Number(inventory.find((k) => k.label === 'Disabled users')?.value);
+    const guestUsers = Number(inventory.find((k) => k.label === 'Guest users')?.value);
+    const items: Extract<ServiceChart, { kind: 'progress' }>['items'] = [];
+    if (activeKpi?.activityCounts) {
+      const a30 = activeKpi.activityCounts[30];
+      const a90 = activeKpi.activityCounts[90];
+      items.push(
+        { label: 'Active users (30d)', value: a30, max: totalUsers, valueText: `${a30} / ${totalUsers} (${pct(a30, totalUsers)}%)`, tone: 'success' },
+        { label: 'Active users (90d)', value: a90, max: totalUsers, valueText: `${a90} / ${totalUsers} (${pct(a90, totalUsers)}%)`, tone: 'primary' },
+      );
+    }
+    if (noMfa !== null) {
+      const mfaRegistered = Math.max(0, totalUsers - noMfa.length);
+      const adminMissing = noMfa.filter((u) => u.isAdmin).length;
+      items.push({
+        label: 'MFA registered',
+        value: mfaRegistered,
+        max: totalUsers,
+        valueText: `${mfaRegistered} / ${totalUsers} (${pct(mfaRegistered, totalUsers)}%)`,
+        tone: adminMissing > 0 ? 'danger' : noMfa.length > 0 ? 'warning' : 'success',
+        detail: noMfa.length ? `${noMfa.length} missing (${adminMissing} admins)` : 'All evaluated users registered',
+      });
+    }
+    if (Number.isFinite(disabledUsers)) {
+      items.push({ label: 'Disabled accounts', value: disabledUsers, max: totalUsers, valueText: `${disabledUsers} (${pct(disabledUsers, totalUsers)}%)`, tone: 'muted' });
+    }
+    if (Number.isFinite(guestUsers)) {
+      items.push({ label: 'Guest accounts', value: guestUsers, max: totalUsers, valueText: `${guestUsers} (${pct(guestUsers, totalUsers)}%)`, tone: 'info' });
+    }
+    if (items.length) {
+      charts.push({
+        id: 'entra-directory-breakdown',
+        kind: 'progress',
+        title: 'Directory & MFA coverage',
+        subtitle: `Share of ${totalUsers.toLocaleString()} total Entra ID accounts`,
+        items,
+      });
+    }
+  }
+
   return {
     findings,
+    charts,
     kpis: [
       ...inventory,
       risky === null
@@ -58,7 +132,12 @@ export const licensing: Collector = async (g) => {
       kpi('Unassigned seats', free, 'in', 'Info', `Across ${skus.length} SKUs`),
     ],
     tables: [
-      { title: 'Licenses by SKU', columns: ['SKU', 'Assigned', 'Available'], rows: skus.map((s) => [s.name, `${s.used} of ${s.total}`, String(s.total - s.used)]) },
+      {
+        title: 'Licenses by SKU',
+        columns: ['SKU', 'Assigned', 'Available'],
+        rows: skus.map((s) => [s.name, `${s.used} of ${s.total}`, String(s.total - s.used)]),
+        rowStatuses: skus.map((s) => (s.used * 10 > s.total * 9 ? 'cr' : undefined)),
+      },
     ],
   };
 };
@@ -186,14 +265,16 @@ const EMAIL_THREAT_QUERY = `EmailEvents
     HPHISH = countif(ThreatTypes has "Phish" and phishConf =~ "High"),
     MALWARE = countif(ThreatTypes has "Malware"),
     SPOOF = countif(DetectionMethods contains "spoof" or EmailActionPolicy contains "spoof"),
-    QUARANTINED = countif(loc =~ "Quarantine")`;
+    QUARANTINED = countif(loc =~ "Quarantine")
+  by Day = format_datetime(startofday(Timestamp), "yyyy-MM-dd")
+| order by Day asc`;
 
 const huntCount = z.union([
   z.number().int().safe().nonnegative(),
   z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe().nonnegative()),
 ]);
 
-const emailThreatRow = z.object({
+const emailThreatCounts = z.object({
   SPAM: huntCount,
   HSPM: huntCount,
   PHISH: huntCount,
@@ -203,7 +284,12 @@ const emailThreatRow = z.object({
   QUARANTINED: huntCount,
 });
 
-type EmailThreatCounts = z.infer<typeof emailThreatRow>;
+const emailThreatRow = emailThreatCounts.extend({
+  Day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+type EmailThreatCounts = z.infer<typeof emailThreatCounts>;
+type EmailThreatDaily = EmailThreatCounts & { Day?: string };
 
 const EMAIL_THREAT_KPIS: { key: keyof EmailThreatCounts; label: string; hint: string }[] = [
   { key: 'SPAM', label: 'SPAM emails', hint: 'Normal-confidence spam emails in the last 30 days (EmailEvents)' },
@@ -215,9 +301,43 @@ const EMAIL_THREAT_KPIS: { key: keyof EmailThreatCounts; label: string; hint: st
   { key: 'QUARANTINED', label: 'QUARANTINED emails', hint: 'Emails currently in quarantine from the last 30 days (EmailEvents)' },
 ];
 
-async function emailThreatSummary(g: Graph): Promise<EmailThreatCounts> {
-  const [row] = emailThreatRow.array().length(1).parse(await g.hunt<unknown>(EMAIL_THREAT_QUERY));
-  return row;
+const THREAT_KEYS: (keyof EmailThreatCounts)[] = ['SPAM', 'HSPM', 'PHISH', 'HPHISH', 'MALWARE', 'SPOOF', 'QUARANTINED'];
+
+function shortDayLabel(isoDay: string): string {
+  const parsed = Date.parse(`${isoDay}T00:00:00Z`);
+  if (!Number.isFinite(parsed)) return isoDay;
+  return new Date(parsed).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+async function emailThreatSummary(g: Graph): Promise<{ totals: EmailThreatCounts; daily: { day: string; counts: EmailThreatCounts }[] }> {
+  const rows: EmailThreatDaily[] = emailThreatRow.array().max(35).parse(await g.hunt<unknown>(EMAIL_THREAT_QUERY));
+  const totals: EmailThreatCounts = { SPAM: 0, HSPM: 0, PHISH: 0, HPHISH: 0, MALWARE: 0, SPOOF: 0, QUARANTINED: 0 };
+  const byDay = new Map<string, EmailThreatCounts>();
+
+  for (const row of rows) {
+    for (const k of THREAT_KEYS) totals[k] += row[k];
+    if (row.Day) {
+      const existing = byDay.get(row.Day) ?? { SPAM: 0, HSPM: 0, PHISH: 0, HPHISH: 0, MALWARE: 0, SPOOF: 0, QUARANTINED: 0 };
+      for (const k of THREAT_KEYS) existing[k] += row[k];
+      byDay.set(row.Day, existing);
+    }
+  }
+
+  const hasDaily = rows.length === 0 || rows.every((r) => Boolean(r.Day));
+  const daily: { day: string; counts: EmailThreatCounts }[] = [];
+  if (hasDaily) {
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(todayUtc.getTime() - i * 86_400_000).toISOString().slice(0, 10);
+      daily.push({
+        day: d,
+        counts: byDay.get(d) ?? { SPAM: 0, HSPM: 0, PHISH: 0, HPHISH: 0, MALWARE: 0, SPOOF: 0, QUARANTINED: 0 },
+      });
+    }
+  }
+
+  return { totals, daily };
 }
 
 export const defender: Collector = async (g) => {
@@ -249,6 +369,83 @@ export const defender: Collector = async (g) => {
       rows: mailAlerts.slice(0, 8).map((a) => [a.title, a.severity, String(a.serviceSource)]),
     });
   }
+
+  const charts: ServiceChart[] = [];
+  if (emailThreats?.daily.length) {
+    charts.push({
+      id: 'defender-email-threats-30d',
+      kind: 'timeseries',
+      variant: 'line',
+      title: 'Daily email threat detections (30 days)',
+      subtitle: 'Click legend items to isolate specific threat verdicts from EmailEvents',
+      unit: 'emails',
+      series: [
+        { key: 'SPAM', label: 'SPAM', tone: 'info' },
+        { key: 'HSPM', label: 'HSPM', tone: 'warning' },
+        { key: 'PHISH', label: 'PHISH', tone: 'purple' },
+        { key: 'HPHISH', label: 'HPHISH', tone: 'danger' },
+        { key: 'MALWARE', label: 'MALWARE', tone: 'primary' },
+        { key: 'SPOOF', label: 'SPOOF', tone: 'teal' },
+      ],
+      points: emailThreats.daily.map(({ day, counts }) => ({
+        label: shortDayLabel(day),
+        values: {
+          SPAM: counts.SPAM,
+          HSPM: counts.HSPM,
+          PHISH: counts.PHISH,
+          HPHISH: counts.HPHISH,
+          MALWARE: counts.MALWARE,
+          SPOOF: counts.SPOOF,
+        },
+      })),
+    });
+  }
+
+  if (openIncidents !== null || alertsPage !== null) {
+    const sevs: { key: string; label: string; tone: ChartTone }[] = [
+      { key: 'high', label: 'High', tone: 'danger' },
+      { key: 'medium', label: 'Medium', tone: 'warning' },
+      { key: 'low', label: 'Low', tone: 'info' },
+      { key: 'informational', label: 'Informational', tone: 'muted' },
+    ];
+    const items = sevs.map(({ key, label, tone }) => {
+      const incCount = open.filter((i) => i.severity === key).length;
+      const alertCount = mailAlerts.filter((a) => a.severity === key).length;
+      return {
+        label,
+        value: incCount + alertCount,
+        tone,
+        detail: `${incCount} incidents · ${alertCount} MDO alerts`,
+      };
+    });
+    if (items.some((it) => it.value > 0)) {
+      charts.push({
+        id: 'defender-severity-breakdown',
+        kind: 'bars',
+        orientation: 'horizontal',
+        title: 'Open incidents & MDO alerts by severity',
+        subtitle: 'Active Defender XDR incidents plus Defender for Office 365 alerts',
+        items,
+      });
+    }
+  }
+
+  if (emailThreats?.daily.length) {
+    charts.push({
+      id: 'defender-quarantined-30d',
+      kind: 'timeseries',
+      variant: 'area',
+      title: 'Daily quarantined emails (30 days)',
+      subtitle: 'Messages currently in Quarantine by delivery day',
+      unit: 'emails',
+      series: [{ key: 'QUARANTINED', label: 'Quarantined', tone: 'warning' }],
+      points: emailThreats.daily.map(({ day, counts }) => ({
+        label: shortDayLabel(day),
+        values: { QUARANTINED: counts.QUARANTINED },
+      })),
+    });
+  }
+
   return {
     kpis: [
       openIncidents === null
@@ -263,8 +460,9 @@ export const defender: Collector = async (g) => {
             `Among the ${alerts.length} most recent open alerts across Defender services`),
       ...(emailThreats === null
         ? [na('Email threat detections', 'Needs ThreatHunting.Read.All and Defender for Office 365')]
-        : EMAIL_THREAT_KPIS.map(({ key, label, hint }) => kpi(label, emailThreats[key], 'in', '30 days', hint))),
+        : EMAIL_THREAT_KPIS.map(({ key, label, hint }) => kpi(label, emailThreats.totals[key], 'in', '30 days', hint))),
     ],
+    charts,
     tables,
   };
 };
@@ -291,8 +489,20 @@ export const intune: Collector = async (g, tid) => {
     byOs.set(os, (byOs.get(os) ?? 0) + 1);
   }
   const osRows = [...byOs].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const hasComplianceChart = findings.some((f) => f.charts?.some((c) => c.id === 'intune-os-compliance'));
+  const intuneCharts: ServiceChart[] = !hasComplianceChart && osRows.length
+    ? [{
+        id: 'intune-noncompliant-by-os',
+        kind: 'bars',
+        orientation: 'horizontal',
+        title: 'Non-compliant devices by platform',
+        subtitle: 'Sample of up to 200 non-compliant managed devices',
+        items: osRows.map(([os, n]) => ({ label: os, value: n, tone: 'warning' as ChartTone })),
+      }]
+    : [];
   return {
     findings,
+    charts: intuneCharts,
     kpis: [
       bad === null
         ? na('Non-compliant devices', 'Needs DeviceManagementManagedDevices.Read.All and an Intune license')

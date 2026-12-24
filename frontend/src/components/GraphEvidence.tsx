@@ -27,7 +27,11 @@ export function GraphEvidence({ snapshots, overview = false }: { snapshots: Serv
           <div className="evidence-heading">
             <h3>{overview ? <Link className="text-link" to={`/${row.service}`}>{row.title}</Link> : row.title}</h3>
             {row.status !== 'in' && <StatusChip s={row.status} />}
-            <span className="caption">{states[row.state]}</span>
+            {row.state === 'delayed' || row.state === 'incomplete' || row.state === 'unavailable' ? (
+              <StatusChip s={row.state === 'unavailable' ? 'in' : 'wn'}>{states[row.state]}</StatusChip>
+            ) : (
+              <span className="caption">{states[row.state]}</span>
+            )}
           </div>
           <p>{row.detail}</p>
           {row.deviceContext && <p>{row.deviceContext}</p>}

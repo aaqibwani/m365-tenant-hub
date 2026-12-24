@@ -1,4 +1,12 @@
-import type { AuditHours, AuditLogsPayload, OverviewPayload, ServiceKey, ServiceSnapshot } from '@hub/shared';
+import type {
+  AuditHours,
+  AuditLogsPayload,
+  DeliveryInput,
+  DeliveryResult,
+  OverviewPayload,
+  ServiceKey,
+  ServiceSnapshot,
+} from '@hub/shared';
 import { api } from '../api';
 
 export interface DashboardClient {
@@ -8,6 +16,52 @@ export interface DashboardClient {
   refreshAll(): Promise<void>;
   refreshService(key: ServiceKey): Promise<void>;
   getAuditLogs(hours: AuditHours, refresh?: boolean): Promise<AuditLogsPayload>;
+  lookupDelivery(input: DeliveryInput): Promise<DeliveryResult>;
+}
+
+const DEMO_STORAGE_KEY = 'm365-hub-demo-mode';
+const envDemo = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_DATA === 'true';
+
+function readInitialDemoState(): boolean {
+  if (envDemo) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === 'true') {
+      window.sessionStorage.setItem(DEMO_STORAGE_KEY, 'true');
+      return true;
+    }
+    return window.sessionStorage.getItem(DEMO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+let demoActive = readInitialDemoState();
+const listeners = new Set<() => void>();
+
+export function isDemoMode(): boolean {
+  return demoActive;
+}
+
+export function setDemoMode(enabled: boolean): void {
+  const next = envDemo ? true : enabled;
+  if (demoActive === next) return;
+  demoActive = next;
+  try {
+    if (next) window.sessionStorage.setItem(DEMO_STORAGE_KEY, 'true');
+    else window.sessionStorage.removeItem(DEMO_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors in restricted browser contexts.
+  }
+  for (const listener of listeners) listener();
+}
+
+export function subscribeDemoMode(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 const liveClient: DashboardClient = {
@@ -27,24 +81,23 @@ const liveClient: DashboardClient = {
 
   getAuditLogs: (hours, refresh = false) =>
     api<AuditLogsPayload>(`/audit-logs?hours=${hours}${refresh ? '&refresh=true' : ''}`),
+
+  lookupDelivery: (input) => api<DeliveryResult>('/delivery', 'POST', input),
 };
 
-const useDemo =
-  import.meta.env.DEV && import.meta.env.VITE_USE_MOCK_DATA === 'true';
-
-let demoClientPromise:
-  | Promise<DashboardClient>
-  | undefined;
+let demoClientPromise: Promise<DashboardClient> | undefined;
 
 const getClient = async (): Promise<DashboardClient> => {
-  if (!useDemo) return liveClient;
+  if (!isDemoMode()) return liveClient;
 
   demoClientPromise ??= import('./mock').then(({ mockClient }) => mockClient);
   return demoClientPromise;
 };
 
 export const dashboardClient: DashboardClient = {
-  isDemo: useDemo,
+  get isDemo() {
+    return isDemoMode();
+  },
 
   getOverview: async () => (await getClient()).getOverview(),
 
@@ -55,6 +108,8 @@ export const dashboardClient: DashboardClient = {
   refreshService: async (key) => (await getClient()).refreshService(key),
 
   getAuditLogs: async (hours, refresh) => (await getClient()).getAuditLogs(hours, refresh),
+
+  lookupDelivery: async (input) => (await getClient()).lookupDelivery(input),
 };
 
 // This endpoint always uses the authenticated backend.

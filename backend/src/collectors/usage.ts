@@ -1,4 +1,4 @@
-import type { Status } from '@hub/shared';
+import type { ChartTone, ServiceChart, Status } from '@hub/shared';
 import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
@@ -49,8 +49,94 @@ const usage =
     const lower = noun.toLowerCase();
     const limit = service === 'sharepoint' ? 'reported allocation' : 'quota';
     const label = `${noun} at 90% of ${limit} or more`;
+
+    const charts: ServiceChart[] = [];
+    if (service === 'exchange' && measured.length > 0) {
+      let b50 = 0, b75 = 0, b90 = 0, b99 = 0, b100 = 0;
+      for (const r of measured) {
+        const p = (100 * r.used) / r.quota;
+        if (p >= 100) b100++;
+        else if (p >= 90) b99++;
+        else if (p >= 75) b90++;
+        else if (p >= 50) b75++;
+        else b50++;
+      }
+      charts.push({
+        id: `${service ?? 'onedrive'}-quota-distribution`,
+        kind: 'bars',
+        orientation: 'vertical',
+        title: `${noun} ${limit} utilization`,
+        subtitle: `Distribution across ${measured.length.toLocaleString()} measured ${lower}`,
+        items: [
+          { label: '<50%', value: b50, tone: 'success' },
+          { label: '50–74%', value: b75, tone: 'info' },
+          { label: '75–89%', value: b90, tone: 'primary' },
+          { label: '90–99%', value: b99, tone: b99 ? 'warning' : 'muted' },
+          { label: '100%', value: b100, tone: b100 ? 'danger' : 'muted' },
+        ],
+      });
+    }
+
+    if (service === 'sharepoint' && measured.length > 0) {
+      const topSites = [...measured]
+        .map((r) => ({ ...r, p: pct(r.used, r.quota) }))
+        .sort((a, b) => b.used - a.used)
+        .slice(0, 8);
+      charts.push({
+        id: 'sharepoint-top-sites',
+        kind: 'progress',
+        title: 'Largest sites by reported allocation',
+        subtitle: 'Top SharePoint sites by storage consumed',
+        items: topSites.map((r) => {
+          const shortUrl = r.owner.replace(/^https?:\/\/[^/]+/i, '') || r.owner;
+          const tone: ChartTone = r.p >= 95 ? 'danger' : r.p >= 80 ? 'warning' : 'primary';
+          return {
+            label: shortUrl,
+            value: Math.min(r.used, r.quota),
+            max: r.quota,
+            valueText: `${size(r.used)} (${r.p}%)`,
+            tone,
+            detail: `Allocated ${size(r.quota)}`,
+          };
+        }),
+      });
+    }
+
+    if (!service && rows.length > 0) {
+      const totalBytes = total(rows);
+      const idleBytes = total(idle);
+      const activeBytes = Math.max(0, totalBytes - idleBytes);
+      if (totalBytes > 0) {
+        charts.push({
+          id: 'onedrive-storage-activity',
+          kind: 'progress',
+          title: 'Active vs. reclaimable storage',
+          subtitle: `Storage held by active accounts vs. inactive (${idleDays}+ days) accounts`,
+          items: [
+            {
+              label: 'Active accounts storage',
+              value: activeBytes,
+              max: totalBytes,
+              valueText: `${size(activeBytes)} (${pct(activeBytes, totalBytes)}%)`,
+              tone: 'primary',
+              detail: `${rows.length - idle.length} accounts`,
+            },
+            {
+              label: `Inactive (${idleDays}d+) reclaimable`,
+              value: idleBytes,
+              max: totalBytes,
+              valueText: `${size(idleBytes)} (${pct(idleBytes, totalBytes)}%)`,
+              tone: idleBytes > 0 ? 'warning' : 'muted',
+              detail: `${idle.length} accounts`,
+            },
+          ],
+        });
+      }
+    }
+
     return {
       findings,
+      charts,
       kpis: [
         ...inventory,
         !measured.length ? na(label, 'No usable storage measurements and positive limits.')

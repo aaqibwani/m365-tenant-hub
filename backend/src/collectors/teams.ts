@@ -1,6 +1,7 @@
+import type { ServiceChart } from '@hub/shared';
 import { z } from 'zod';
 import { activityAge, teamInventory, usageInventory } from './inventory';
-import { kpi, level, na, safe, type Collector } from './kit';
+import { kpi, level, na, pct, safe, type Collector } from './kit';
 
 const nonNegInt = z.number().int().nonnegative().nullish().transform((v) => v ?? 0);
 
@@ -88,6 +89,53 @@ export const teams: Collector = async (g) => {
   });
   const pending = (apps ?? []).filter((a) => a.appDefinitions?.some((d: any) => d.publishingState === 'submitted')).length;
 
+  const charts: ServiceChart[] = [];
+  const totalTeams = Number(inventory.find((k) => k.label === 'Total teams')?.value);
+  if (Number.isFinite(totalTeams) && totalTeams > 0) {
+    const activeKpi = inventory.find((k) => k.label === 'Active teams');
+    const inactiveKpi = inventory.find((k) => k.label === 'Inactive teams');
+    const items: Extract<ServiceChart, { kind: 'metrics' }>['items'] = [];
+    if (activeKpi?.activityCounts) {
+      const a30 = activeKpi.activityCounts[30];
+      const a90 = activeKpi.activityCounts[90];
+      items.push(
+        { label: 'Active (90 days)', value: a90.toLocaleString(), share: `${pct(a90, totalTeams)}%`, tone: 'success' },
+        { label: 'Active (30 days)', value: a30.toLocaleString(), share: `${pct(a30, totalTeams)}%`, tone: 'primary' },
+      );
+    }
+    if (inactiveKpi?.activityCounts) {
+      const i90 = inactiveKpi.activityCounts[90];
+      items.push({ label: 'Inactive (90+ days)', value: i90.toLocaleString(), share: `${pct(i90, totalTeams)}%`, tone: i90 ? 'warning' : 'muted' });
+    }
+    if (publicTeamsCount !== null) {
+      items.push({ label: 'Public visibility', value: publicTeamsCount.toLocaleString(), share: `${pct(publicTeamsCount, totalTeams)}%`, tone: 'info' });
+    }
+    if (result.success) {
+      items.push(
+        { label: 'External guest members', value: withGuests.length.toLocaleString(), share: `${pct(withGuests.length, totalTeams)}%`, tone: withGuests.length ? 'warning' : 'muted' },
+        { label: 'Shared channels enabled', value: shared.length.toLocaleString(), share: `${pct(shared.length, totalTeams)}%`, tone: 'teal' },
+      );
+    }
+    if (checked > 0) {
+      items.push({
+        label: 'Ownerless teams',
+        value: orphans.length.toLocaleString(),
+        share: `${pct(orphans.length, checked)}%`,
+        tone: orphans.length ? 'danger' : 'success',
+        detail: checked < totalTeams ? `of ${checked.toLocaleString()} checked` : undefined,
+      });
+    }
+    if (items.length) {
+      charts.push({
+        id: 'teams-health-ratios',
+        kind: 'metrics',
+        title: 'Teams lifecycle & governance ratios',
+        subtitle: `Share of ${totalTeams.toLocaleString()} total Microsoft Teams workspaces`,
+        items,
+      });
+    }
+  }
+
   return {
     kpis: [
       ...inventory,
@@ -106,6 +154,7 @@ export const teams: Collector = async (g) => {
         ? na('Custom apps awaiting approval', 'Needs AppCatalog.Read.All')
         : kpi('Custom apps awaiting approval', pending, level(pending), 'Queue', 'Submitted for admin review'),
     ],
+    charts,
     tables: [
       {
         title: 'Teams with the most guests',
