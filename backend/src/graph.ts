@@ -246,6 +246,7 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
     async hunt<T>(query: string): Promise<T[]> {
       const result = await call('/security/runHuntingQuery', {}, 0, { Query: query });
       if (!Array.isArray(result?.results) || result['@odata.nextLink']) throw new Error('Incomplete Defender response');
+      trace?.({ path: '/security/runHuntingQuery', count: result.results.length });
       return result.results as T[];
     },
     async count(path: string) {

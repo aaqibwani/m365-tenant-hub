@@ -113,6 +113,7 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `ServiceMessage.Read.All` | Message center action-required |
 | `SecurityIncident.Read.All` | Defender XDR open incidents |
 | `SecurityAlert.Read.All` | Purview DLP alerts; email-related `alerts_v2` |
+| `ThreatHunting.Read.All` | Defender email threat KPIs (`SPAM`, `HSPM`, `PHISH`, `HPHISH`, `MALWARE`, `SPOOF`, `QUARANTINED` via `EmailEvents`) |
 | `DeviceManagementManagedDevices.Read.All` | Intune compliance counts and samples |
 | `DeviceManagementServiceConfig.Read.All` | Apple push certificate (APNS) |
 | `Group.Read.All` | Teams owner checks |

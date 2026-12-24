@@ -74,10 +74,62 @@ describe('health, intune, defender, and onedrive collectors', () => {
       get: async () => ({
         value: [{ title: 'Phish', severity: 'high', serviceSource: 'microsoftDefenderForOffice365' }],
       }),
+      hunt: async () => { throw new Error('Graph 403'); },
     } as unknown as Graph;
     const out = await defender(g, 't');
     expect(kpiOf(out, 'Open incidents').value).toBe('n/a');
     expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
+    expect(kpiOf(out, 'Email threat detections').value).toBe('n/a');
+  });
+
+  it('collects Defender email threat KPIs via EmailEvents KQL hunting query', async () => {
+    const hunt = vi.fn(async () => [{
+      SPAM: 142,
+      HSPM: 38,
+      PHISH: 19,
+      HPHISH: 7,
+      MALWARE: '3',
+      SPOOF: 11,
+      QUARANTINED: 64,
+    }]);
+    const g = {
+      list: async () => [],
+      get: async () => ({ value: [] }),
+      hunt,
+    } as unknown as Graph;
+
+    const out = await defender(g, 't');
+    expect(hunt).toHaveBeenCalledTimes(1);
+    const query = (hunt.mock.calls[0] as unknown as [string])[0];
+    expect(query).toContain('EmailEvents');
+    expect(query).toContain('parse_json(ConfidenceLevel)');
+    expect(query).toContain('SPAM =');
+    expect(query).toContain('HSPM =');
+    expect(query).toContain('PHISH =');
+    expect(query).toContain('HPHISH =');
+    expect(query).toContain('MALWARE =');
+    expect(query).toContain('SPOOF =');
+    expect(query).toContain('QUARANTINED =');
+
+    expect(kpiOf(out, 'SPAM emails')).toMatchObject({ value: '142', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'HSPM emails')).toMatchObject({ value: '38', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'PHISH emails')).toMatchObject({ value: '19', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'HPHISH emails')).toMatchObject({ value: '7', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'MALWARE emails')).toMatchObject({ value: '3', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'SPOOF emails')).toMatchObject({ value: '11', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'QUARANTINED emails')).toMatchObject({ value: '64', status: 'in', statusText: '30 days' });
+  });
+
+  it('degrades email threat KPIs when hunting returns malformed rows', async () => {
+    const g = {
+      list: async () => [],
+      get: async () => ({ value: [] }),
+      hunt: async () => [{ SPAM: -1 }],
+    } as unknown as Graph;
+
+    const out = await defender(g, 't');
+    expect(kpiOf(out, 'Email threat detections').value).toBe('n/a');
+    expect(out.kpis.some((k) => k.label === 'SPAM emails')).toBe(false);
   });
 
   it('rejects stale reports, excludes null isDeleted rows, and guards NaN usage in onedrive', async () => {

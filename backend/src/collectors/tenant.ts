@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import type { Graph } from '../graph';
 import { daysLeft, kpi, level, na, safe, type Collector } from './kit';
 import { userInventory } from './inventory';
 import { compliance } from '../insights/compliance';
@@ -167,14 +169,66 @@ export const health: Collector = async (g) => {
   };
 };
 
+const EMAIL_THREAT_QUERY = `EmailEvents
+| where Timestamp >= ago(30d)
+| where isnotempty(ThreatTypes)
+    or DetectionMethods contains "spoof"
+    or EmailActionPolicy contains "spoof"
+    or DeliveryLocation =~ "Quarantine"
+    or LatestDeliveryLocation =~ "Quarantine"
+| extend cl = parse_json(ConfidenceLevel)
+| extend spamConf = tostring(cl.Spam), phishConf = tostring(cl.Phish)
+| extend loc = iff(isnotempty(LatestDeliveryLocation), LatestDeliveryLocation, DeliveryLocation)
+| summarize
+    SPAM = countif(ThreatTypes has "Spam" and spamConf !~ "High" and spamConf != "9"),
+    HSPM = countif(ThreatTypes has "Spam" and (spamConf =~ "High" or spamConf == "9")),
+    PHISH = countif(ThreatTypes has "Phish" and phishConf !~ "High"),
+    HPHISH = countif(ThreatTypes has "Phish" and phishConf =~ "High"),
+    MALWARE = countif(ThreatTypes has "Malware"),
+    SPOOF = countif(DetectionMethods contains "spoof" or EmailActionPolicy contains "spoof"),
+    QUARANTINED = countif(loc =~ "Quarantine")`;
+
+const huntCount = z.union([
+  z.number().int().safe().nonnegative(),
+  z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe().nonnegative()),
+]);
+
+const emailThreatRow = z.object({
+  SPAM: huntCount,
+  HSPM: huntCount,
+  PHISH: huntCount,
+  HPHISH: huntCount,
+  MALWARE: huntCount,
+  SPOOF: huntCount,
+  QUARANTINED: huntCount,
+});
+
+type EmailThreatCounts = z.infer<typeof emailThreatRow>;
+
+const EMAIL_THREAT_KPIS: { key: keyof EmailThreatCounts; label: string; hint: string }[] = [
+  { key: 'SPAM', label: 'SPAM emails', hint: 'Normal-confidence spam emails in the last 30 days (EmailEvents)' },
+  { key: 'HSPM', label: 'HSPM emails', hint: 'High-confidence spam emails in the last 30 days (EmailEvents)' },
+  { key: 'PHISH', label: 'PHISH emails', hint: 'Normal-confidence phishing emails in the last 30 days (EmailEvents)' },
+  { key: 'HPHISH', label: 'HPHISH emails', hint: 'High-confidence phishing emails in the last 30 days (EmailEvents)' },
+  { key: 'MALWARE', label: 'MALWARE emails', hint: 'Malware emails detected in the last 30 days (EmailEvents)' },
+  { key: 'SPOOF', label: 'SPOOF emails', hint: 'Spoofed emails detected in the last 30 days (EmailEvents)' },
+  { key: 'QUARANTINED', label: 'QUARANTINED emails', hint: 'Emails currently in quarantine from the last 30 days (EmailEvents)' },
+];
+
+async function emailThreatSummary(g: Graph): Promise<EmailThreatCounts> {
+  const [row] = emailThreatRow.array().length(1).parse(await g.hunt<unknown>(EMAIL_THREAT_QUERY));
+  return row;
+}
+
 export const defender: Collector = async (g) => {
-  const [openIncidents, alertsPage] = await Promise.all([
+  const [openIncidents, alertsPage, emailThreats] = await Promise.all([
     safe(() => g.list<any>("/security/incidents?$filter=status eq 'active'&$top=50")),
     safe(() =>
       g.get<{ value: any[] }>(
         "/security/alerts_v2?$filter=status eq 'new' or status eq 'inProgress'&$orderby=createdDateTime desc&$top=100",
       ),
     ),
+    safe(() => emailThreatSummary(g)),
   ]);
   const open = openIncidents ?? [];
   const high = open.filter((i) => i.severity === 'high');
@@ -207,6 +261,9 @@ export const defender: Collector = async (g) => {
         ? na('Open Defender for Office 365 alerts', 'Needs SecurityAlert.Read.All')
         : kpi('Open Defender for Office 365 alerts', mailAlerts.length, level(mailAlerts.length), 'Review',
             `Among the ${alerts.length} most recent open alerts across Defender services`),
+      ...(emailThreats === null
+        ? [na('Email threat detections', 'Needs ThreatHunting.Read.All and Defender for Office 365')]
+        : EMAIL_THREAT_KPIS.map(({ key, label, hint }) => kpi(label, emailThreats[key], 'in', '30 days', hint))),
     ],
     tables,
   };
