@@ -36,6 +36,8 @@ export default function Insights() {
   const q = useQuery({
     queryKey: ['overview'],
     queryFn: () => dashboardClient.getOverview(),
+    refetchInterval: (query) =>
+      query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 : false,
   });
 
   const refresh = useMutation({
@@ -173,8 +175,16 @@ export default function Insights() {
         title="Insights"
         at={collectedAt}
         onRefresh={() => refresh.mutate()}
-        busy={refresh.isPending || q.isFetching}
+        busy={refresh.isPending || q.isFetching || !!q.data?.services?.some((s) => s.pending)}
       />
+
+      {refresh.error && (
+        <StatePanel
+          state="failed"
+          title="Refresh could not be started"
+          description={(refresh.error as Error).message}
+        />
+      )}
 
       <section className="card audit-controls" aria-label="Filter insights">
         <div className="audit-controls-row">

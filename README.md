@@ -22,7 +22,7 @@ The blueprint (`render.yaml`) uses a Node web service, a static frontend and hos
 
 1. Set `CLIENT_ID` and a backend-only `CLIENT_SECRET` for **one** Entra app. Alternatively, use a certificate for that app via `CLIENT_CERT_PATH` pointing to a Render Secret File. Never put a credential in a `VITE_` variable.
 2. The blueprint takes `VITE_CLIENT_ID` from the API's `CLIENT_ID`. For manually configured services, set both to the same public application ID. Set `VITE_API_URL` and `BACKEND_URL` to the HTTPS API origin, and `FRONTEND_URL` to the HTTPS frontend origin. Configure `DATABASE_URL` and a persistent `STATE_SECRET` on the backend.
-3. Register the hosted SPA origin and the API's `/api/consent/callback` as the SPA and Web redirects respectively. Grant only the Graph **application** permissions needed below, assign Hub roles and complete tenant consent. `GRAPH_INSIGHTS` selects optional checks, not permissions. Graph usage reports can redirect to a short-lived Microsoft report download; the Hub sends no Graph token to the download host.
+3. Register the hosted SPA origin and the API's `/api/consent/callback` as the SPA and Web redirects respectively. Grant only the Graph **application** permissions needed below, assign Hub roles and complete tenant consent. Graph usage reports can redirect to a short-lived Microsoft report download; the Hub sends no Graph token to the download host.
 4. Deploy both services. The first refresh ignores older mixed-source snapshots. Existing imported results are not read or deleted. Remove obsolete worker, admin API and external snapshot settings from Render. Review obsolete permissions and role assignments in Entra before revoking them; keep permissions used by native checks.
 
 The free API tier can sleep. Use an always-on service and durable database for continuous scheduled collection. A sleeping API cannot collect history.
@@ -63,7 +63,7 @@ npm test                                   # unit tests, no network needed
 npm run probe -w backend -- <tenant-id>    # runs baseline collectors against a real test tenant
 ```
 
-Run the probe only against a consenting test tenant with `GRAPH_INSIGHTS={}` in that process. It checks baseline calls and report fields without populating insight history. It is not a validation of the optional feeds.
+Run the probe only against a consenting test tenant. It checks baseline calls and report fields.
 
 ## Database
 
@@ -83,18 +83,18 @@ All permissions are **application** (app-only) unless noted. KPIs show `n/a` whe
 
 ### Graph-only operational insights
 
-**Off by default.** These six features use commercial Microsoft Graph v1.0 and tenant-local history only. See the [validation and rollout guide](docs/graph-insights.md) before changing `GRAPH_INSIGHTS` on the backend. Existing restricted deployments must grant access to `insight_history` after migration `003`.
+**Enabled by default.** These features use commercial Microsoft Graph v1.0 and tenant-local history only. Existing restricted deployments must grant access to `insight_history` after migration `003`.
 
 | Feature | Graph application permissions | Prerequisites |
 |---|---|---|
-| I14 primary mailbox forecasts, I06 site storage growth | `Reports.Read.All` | Fresh usage reports and stable, visible identifiers |
+| I14 primary mailbox forecasts, I06 site storage growth | `Reports.Read.All` | Fresh usage reports (within 7 days) and stable, visible identifiers |
 | I02 interactive sign-in clusters | `AuditLog.Read.All`; optional `Policy.Read.ConditionalAccess` for applied policy details | Entra ID P1 or P2 |
 | I07 compliance by OS/version | `DeviceManagementManagedDevices.Read.All` | Active Intune license; device match uses I02 when available |
-| `intuneAudit` (optional with I07) | `DeviceManagementApps.Read.All` | Intune audit events |
+| Intune audit context (with I07) | `DeviceManagementApps.Read.All` | Intune audit events |
 | I26 mapped group sites | `Sites.Read.All` **and** `GroupMember.Read.All` or existing `Group.Read.All` in place of `GroupMember.Read.All` | Separate site consent; supported Microsoft 365 groups only |
-| `I15` + `defenderDelivery` (both required) | `ThreatHunting.Read.All` | Licensed Defender XDR `EmailEvents` coverage; assign operators both `Hub.Reader` and `Hub.TraceReader` on the same registration |
+| Defender delivery lookup | `ThreatHunting.Read.All` | Licensed Defender XDR `EmailEvents` coverage; assign operators both `Hub.Reader` and `Hub.TraceReader` on the same registration |
 
-No mail content, hunting, site-wide or write permission is needed for I14, I06, I02 or I07. Feature flags control the Hub's use of permissions; they do not grant or revoke Entra consent.
+No mail content, hunting, site-wide or write permission is needed for I14, I06, I02 or I07. Missing permissions degrade individual findings to `Unavailable` without affecting other metrics.
 
 ### Baseline collectors
 
@@ -123,33 +123,24 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 
 ### Service overview
 
-These 11 metrics run on the normal service refresh, without a `GRAPH_INSIGHTS` flag. Grant the relevant Microsoft Graph **application** permissions above with admin consent on the existing Entra app. After deploying both services, refresh the four service pages to replace cached snapshots.
+These 11 metrics run on the normal service refresh. Grant the relevant Microsoft Graph **application** permissions above with admin consent on the existing Entra app. After deploying both services, refresh the four service pages to replace cached snapshots.
 
 - **Exchange Online:** Total user mailboxes is the newest daily `Total` in [mailbox usage counts](https://learn.microsoft.com/graph/api/reportroot-getmailboxusagemailboxcounts?view=graph-rest-1.0) (`D7`), not the sum of the week or an inventory of all mailbox types.
 - **SharePoint Online:** Total, active and inactive sites use real-time [GET /sites/getAllSites](https://learn.microsoft.com/graph/api/site-getallsites?view=graph-rest-1.0) (`Sites.Read.All`, excluding personal OneDrive sites) merged with the [site usage report](https://learn.microsoft.com/graph/api/reportroot-getsharepointsiteusagedetail?view=graph-rest-1.0) (`D180`) when available, or live `lastModifiedDateTime` if the report is delayed. Without `Sites.Read.All`, falls back to non-deleted rows in the usage report.
 - **Teams:** Total teams comes from [the current team list](https://learn.microsoft.com/graph/api/teams-list?view=graph-rest-1.0). Active and inactive counts use matching team IDs in the [team activity report](https://learn.microsoft.com/graph/api/reportroot-getteamsteamactivitydetail?view=graph-rest-1.0) (`D180`). Hidden or unmatched IDs have unknown activity. If the list is unavailable, the overview identifies the report-only scope. If only the report is unavailable, the inventory total remains available.
 - **Entra ID:** Total, active, disabled and guest users come from [the user list](https://learn.microsoft.com/graph/api/user-list?view=graph-rest-1.0). The total includes guests and shows the enabled count separately. Active means enabled with a successful interactive or non-interactive sign-in during the selected interval (`signInActivity.lastSuccessfulSignInDateTime`). Guests can be active or disabled. If sign-in access is denied, the collector retries the directory read without activity.
 
-Choose **30, 90 (default) or 180 days** on the service page without another Graph request. Teams and SharePoint use calendar dates ending on the report refresh date; Entra uses elapsed time at collection. Missing or invalid dates are unknown, not inactive. Activity counts can therefore add up to less than the total. Unavailable measurements and reports over 72 hours old show `n/a` at collection. The selector only changes the overview, not fixed-window detail tables or posture checks.
+Choose **30, 90 (default) or 180 days** on the service page without another Graph request. Teams and SharePoint use calendar dates ending on the report refresh date; Entra uses elapsed time at collection. Missing or invalid dates are unknown, not inactive. Activity counts can therefore add up to less than the total. Unavailable measurements and reports over 7 days old show `n/a` at collection. The selector only changes the overview, not fixed-window detail tables or configuration checks.
 
-### Configuration & risk insights (native Graph)
+### Configuration checks (native Graph)
 
-These checks are **off by default** and independent of the six operational features. See the [feature and application permission matrix](docs/native-graph.md) before enabling individual checks. Each adds a service finding with evidence coverage, a next step, the application permissions and related Maester references. The Hub does not run Maester, accept test uploads or grant itself permissions.
-
-For example, to add the SharePoint control check to a tenant with I06 already enabled, set `GRAPH_INSIGHTS` on the **backend** in Render, replacing the example tenant and preserving existing IDs:
-
-```json
-{"11111111-1111-4111-8111-111111111111":["I06","sharingControls"]}
-```
-
-Restart the backend and refresh SharePoint Online. `sharingControls` uses the existing `SharePointTenantSettings.Read.All` consent. The [Conditional Access policy list](https://learn.microsoft.com/graph/api/conditionalaccessroot-list-policies?view=graph-rest-1.0) documents `Policy.Read.All` for application access; viewing applied policies on a sign-in is a different operation.
+**Enabled by default** and grouped by service on the **Configuration checks** page. See the [feature and application permission matrix](docs/native-graph.md) for required read-only permissions. Each check shows an action, any related records, check ID, and related Maester test references. The Hub does not run Maester, accept test uploads, or grant itself permissions.
 
 Runbook detail: [docs/service-insights-matrix.md](docs/service-insights-matrix.md) and [docs/maester-alignment.md](docs/maester-alignment.md).
 
 ## Status and next steps
 
 - Every service in the nav has a collector. Edit `backend/src/collectors` and register changes in `collectors/index.ts`.
-- Overview and user lookup use stored Graph observations. A user lookup searches displayed rows, not an exhaustive directory or message archive.
 - Teams: [per-team v1.0 activity CSV](https://learn.microsoft.com/graph/api/reportroot-getteamsteamactivitydetail?view=graph-rest-1.0); owner checks cover up to 1,000 visible team IDs.
 - Purview covers DLP alerts and eDiscovery cases. SharePoint reports site allocations, not tenant-wide remaining quota. I26 checks mapped group owners.
 - Exchange reports mailbox capacity. Optional checks cover shared mailbox sign-in, inbox forwarding, observed message overrides and Defender delivery actions. These are not transport rules, outbound policies or Exchange message traces.

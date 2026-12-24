@@ -1,4 +1,5 @@
 import type { InsightResult } from '@hub/shared';
+import { REPORT_MAX_AGE_DAYS } from '../collectors/inventory';
 import { kpi, na } from '../collectors/kit';
 import { deviceKey, readPoints, savePoints } from './history';
 
@@ -123,7 +124,7 @@ export async function capacity(
       continue;
     }
     latest = Math.max(latest ?? date, date);
-    if (now - date > 3 * DAY) continue;
+    if (now - date > REPORT_MAX_AGE_DAYS * DAY) continue;
     if (!reports.has(date)) reports.set(date, []);
     if (deleted === true || deleted === 'true') continue;
     if (deleted !== false && deleted !== 'false' && deleted !== undefined) {
@@ -144,7 +145,7 @@ export async function capacity(
       'Check the usage report and its refresh date.');
   }
   if (!reports.has(latest)) {
-    return missing('delayed', 'The usage report is over 72 hours old.', 'Wait for a fresh usage report.');
+    return missing('delayed', `The usage report is over ${REPORT_MAX_AGE_DAYS} days old.`, 'Wait for a fresh usage report.');
   }
 
   const active = reports.get(latest)!;

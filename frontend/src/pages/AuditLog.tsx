@@ -235,7 +235,10 @@ export default function AuditLog() {
                   type="button"
                   className={`filter-chip${hours === h ? ' active' : ''}`}
                   aria-pressed={hours === h}
-                  onClick={() => setHours(h)}
+                  onClick={() => {
+                    setRefreshError('');
+                    setHours(h);
+                  }}
                 >
                   {HOURS_LABEL[h]}
                 </button>

@@ -1,7 +1,7 @@
 import { SERVICES, type PostureFinding, type ServiceKey } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronRight, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DataTable, Header, StatePanel, StatusChip, worst } from '../components';
 import { ServiceLogo } from '../components/ServiceLogo';
@@ -28,17 +28,21 @@ const needsReview = (row: PostureFinding) => row.status === 'wn' || row.status =
 export default function ConfigurationChecks() {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialService = searchParams.get('service');
-  const validInitialService: 'all' | ServiceKey = SERVICES.some((s) => s.key === initialService)
-    ? (initialService as ServiceKey)
+  const paramService = searchParams.get('service');
+  const serviceFilter: 'all' | ServiceKey = SERVICES.some((s) => s.key === paramService)
+    ? (paramService as ServiceKey)
     : 'all';
 
   const [filter, setFilter] = useState<CheckFilter>('all');
-  const [serviceFilter, setServiceFilter] = useState<'all' | ServiceKey>(validInitialService);
   const [search, setSearch] = useState('');
   const [openServices, setOpenServices] = useState<Set<ServiceKey>>(
-    () => (validInitialService !== 'all' ? new Set([validInitialService]) : new Set()),
+    () => (serviceFilter !== 'all' ? new Set([serviceFilter]) : new Set()),
   );
+
+  useEffect(() => {
+    if (serviceFilter === 'all') return;
+    setOpenServices((prev) => (prev.has(serviceFilter) ? prev : new Set([...prev, serviceFilter])));
+  }, [serviceFilter]);
 
   const toggleService = (svc: ServiceKey) => {
     setOpenServices((prev) => {
@@ -52,6 +56,8 @@ export default function ConfigurationChecks() {
   const q = useQuery({
     queryKey: ['overview'],
     queryFn: () => dashboardClient.getOverview(),
+    refetchInterval: (query) =>
+      query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 : false,
   });
 
   const refresh = useMutation({
@@ -146,7 +152,6 @@ export default function ConfigurationChecks() {
   }, [q.data]);
 
   const selectService = (svc: 'all' | ServiceKey) => {
-    setServiceFilter(svc);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       if (svc === 'all') next.delete('service');
@@ -165,8 +170,16 @@ export default function ConfigurationChecks() {
         title="Configuration checks"
         at={collectedAt}
         onRefresh={() => refresh.mutate()}
-        busy={refresh.isPending || q.isFetching}
+        busy={refresh.isPending || q.isFetching || !!q.data?.services?.some((s) => s.pending)}
       />
+
+      {refresh.error && (
+        <StatePanel
+          state="failed"
+          title="Refresh could not be started"
+          description={(refresh.error as Error).message}
+        />
+      )}
 
       <section className="card audit-controls" aria-label="Filter configuration checks">
         <div className="audit-controls-row">
@@ -274,7 +287,7 @@ export default function ConfigurationChecks() {
         ) : (
           <div className="insights-list">
             {grouped.map(({ service, items, reviewCount, groupStatus }) => {
-              const isOpen = grouped.length === 1 || search.trim().length > 0 || openServices.has(service);
+              const isOpen = search.trim().length > 0 || openServices.has(service);
               return (
                 <section key={service} className="card config-group" aria-label={`${serviceLabel(service)} configuration checks`}>
                   <button

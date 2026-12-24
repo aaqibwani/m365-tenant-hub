@@ -2,11 +2,13 @@ import { z } from 'zod';
 import { activityAge, teamInventory, usageInventory } from './inventory';
 import { kpi, level, na, safe, type Collector } from './kit';
 
+const nonNegInt = z.number().int().nonnegative().nullish().transform((v) => v ?? 0);
+
 const team = z.object({
   reportRefreshDate: z.string(),
   teamId: z.string().nullable(), teamName: z.string().nullable(), teamType: z.string().nullable(),
-  lastActivityDate: z.string().nullable(), guests: z.number().int().nonnegative(),
-  activeSharedChannels: z.number().int().nonnegative(), activeUsers: z.number().int().nonnegative(),
+  lastActivityDate: z.string().nullable(), guests: nonNegInt,
+  activeSharedChannels: nonNegInt, activeUsers: nonNegInt,
 });
 
 const teamGroup = z.object({

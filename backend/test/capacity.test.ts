@@ -148,9 +148,9 @@ describe('I06 site growth', () => {
   });
 
   it('stores one point per recent date and evaluates only the latest report', async () => {
-    const out = await capacity('t', 'sharepoint', [site(0), site(4), site(3)], time(4));
-    expect(vi.mocked(savePoints).mock.calls[0][2].map(p => p.at).sort()).toEqual([time(3), time(4)]);
-    expect(out.tables[0].rows[0].slice(1, 3)).toEqual(['40 B', '2/10 dates']);
+    const out = await capacity('t', 'sharepoint', [site(0), site(8), site(7)], time(8));
+    expect(vi.mocked(savePoints).mock.calls[0][2].map(p => p.at).sort()).toEqual([time(7), time(8)]);
+    expect(out.tables[0].rows[0].slice(1, 3)).toEqual(['80 B', '2/10 dates']);
   });
 
   it('does not resurface a deleted site from an older report', async () => {
@@ -161,11 +161,11 @@ describe('I06 site growth', () => {
 
   it('does not persist stale, missing, future or malformed reports or treat them as healthy', async () => {
     for (const [rows, state] of [
-      [[], 'unavailable'], [[site(0)], 'delayed'], [[site(5)], 'incomplete'],
+      [[], 'unavailable'], [[site(0)], 'delayed'], [[site(9)], 'incomplete'],
       [[{ ...site(0), reportRefreshDate: '2026-11-31' }], 'incomplete'],
       [[{ ...site(0), reportRefreshDate: null }], 'incomplete'],
     ] as const) {
-      const out = await capacity('t', 'sharepoint', [...rows], time(4));
+      const out = await capacity('t', 'sharepoint', [...rows], time(8));
       expect(out.evidence).toMatchObject({ state, status: 'in', confidence: 'unknown' });
       expect(out.kpis[0].value).toBe('n/a');
       expect(out.tables).toEqual([]);

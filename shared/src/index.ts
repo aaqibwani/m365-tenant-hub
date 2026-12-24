@@ -127,13 +127,6 @@ export interface OverviewPayload {
   insights: CorrelatedInsight[];
 }
 
-export interface UserLookupHit {
-  service: ServiceKey;
-  source: string;
-  columns: string[];
-  row: string[];
-}
-
 export type AuditService =
   | 'entra'
   | 'exchange'
