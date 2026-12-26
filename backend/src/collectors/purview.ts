@@ -1,11 +1,16 @@
 import type { ChartTone, ServiceChart } from '@hub/shared';
+import type { StoredList } from '../details';
+import { opens } from '../details/core';
+import { alertList, caseList } from '../details/security';
 import { daysSince, kpi, level, na, safe, type Collector } from './kit';
+
+const MAX_DLP_ALERTS = 200;
 
 export const purview: Collector = async (g) => {
   // Purview DLP alerts surface in the Graph security API; this is the newest 200.
   const [alerts, cases] = await Promise.all([
     safe(() =>
-      g.get<{ value: any[] }>("/security/alerts_v2?$filter=serviceSource eq 'dataLossPrevention'&$orderby=createdDateTime desc&$top=200"),
+      g.get<{ value: any[]; '@odata.nextLink'?: string }>(`/security/alerts_v2?$filter=serviceSource eq 'dataLossPrevention'&$orderby=createdDateTime desc&$top=${MAX_DLP_ALERTS}`),
     ),
     safe(() => g.list<any>('/security/cases/ediscoveryCases')),
   ]);
@@ -15,16 +20,18 @@ export const purview: Collector = async (g) => {
   };
   const open = (alerts?.value ?? []).filter((a) => a.status !== 'resolved');
   const high = open.filter((a) => a.severity === 'high');
-  const stale = open.filter((a) => age(a.createdDateTime) > 3);
+  const isStale = (a: any) => age(a.createdDateTime) > 3;
+  const stale = open.filter(isStale);
 
   const active = (cases ?? []).filter((c) => c.status === 'active');
-  const old = active.filter((c) => age(c.createdDateTime) > 365);
-
-  const byAlert = new Map<string, number>();
-  for (const a of open) {
-    const key = String(a.title ?? 'Untitled alert');
-    byAlert.set(key, (byAlert.get(key) ?? 0) + 1);
-  }
+  const isOld = (c: any) => age(c.createdDateTime) > 365;
+  const old = active.filter(isOld);
+  const partial = (alerts?.value.length ?? 0) >= MAX_DLP_ALERTS || Boolean(alerts?.['@odata.nextLink']);
+  const lists: StoredList[] = [
+    ...(alerts === null ? [] : [alertList('dlp-alerts', open, partial
+      ? [{ text: `Only the ${MAX_DLP_ALERTS} newest DLP alerts are read, so older open alerts are not in this count or list.` }] : [], isStale)]),
+    ...(cases === null ? [] : [caseList(active, isOld)]),
+  ];
 
   const charts: ServiceChart[] = [];
   if (alerts !== null && open.length > 0) {
@@ -75,29 +82,19 @@ export const purview: Collector = async (g) => {
     kpis: [
       alerts === null
         ? na('Open DLP alerts', 'Needs SecurityAlert.Read.All')
-        : kpi('Open DLP alerts', open.length, high.length ? 'cr' : level(open.length), high.length ? `${high.length} high` : 'Review', 'Among the 200 most recent alerts'),
+        : opens(kpi('Open DLP alerts', open.length, high.length ? 'cr' : level(open.length), high.length ? `${high.length} high` : 'Review', 'Among the 200 most recent alerts'), 'dlp-alerts-open'),
       alerts === null
         ? na('DLP alerts open over 3 days', 'Needs SecurityAlert.Read.All')
-        : kpi('DLP alerts open over 3 days', stale.length, level(stale.length), 'Backlog', 'Alerts nobody has triaged yet'),
+        : opens(kpi('DLP alerts open over 3 days', stale.length, level(stale.length), 'Backlog', 'Alerts nobody has triaged yet'), 'dlp-alerts-stale'),
       cases === null
         ? na('Open eDiscovery cases', 'Needs eDiscovery.Read.All')
-        : kpi('Open eDiscovery cases', active.length, 'in', 'Info', 'Cases in the active state'),
+        : opens(kpi('Open eDiscovery cases', active.length, 'in', 'Info', 'Cases in the active state'), 'cases-open'),
       cases === null
         ? na('eDiscovery cases open over a year', 'Needs eDiscovery.Read.All')
-        : kpi('eDiscovery cases open over a year', old.length, level(old.length), 'Review', 'Check that holds are still needed'),
+        : opens(kpi('eDiscovery cases open over a year', old.length, level(old.length), 'Review', 'Check that holds are still needed'), 'cases-old'),
     ],
     charts,
-    tables: [
-      {
-        title: 'Open DLP alerts by policy',
-        columns: ['Alert', 'Open'],
-        rows: [...byAlert].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([title, n]) => [title, String(n)]),
-      },
-      {
-        title: 'Open eDiscovery cases',
-        columns: ['Case', 'Created', 'Last modified'],
-        rows: active.slice(0, 8).map((c) => [c.displayName, String(c.createdDateTime).slice(0, 10), String(c.lastModifiedDateTime).slice(0, 10)]),
-      },
-    ],
+    tables: [],
+    lists,
   };
 };

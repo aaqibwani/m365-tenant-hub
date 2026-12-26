@@ -25,6 +25,8 @@ services:
         sync: false
       - key: STATE_SECRET
         generateValue: true
+      - key: DETAIL_REF_SECRET
+        generateValue: true
       - key: BACKEND_URL
         fromService:
           name: m365-tenant-hub-api

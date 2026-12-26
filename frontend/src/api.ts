@@ -1,6 +1,12 @@
 import { InteractionRequiredAuthError } from '@azure/msal-browser';
 import { apiScopes, msal } from './msal';
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 let interactiveTokenPromise: Promise<string> | null = null;
 
 async function getAccessToken(): Promise<string> {
@@ -44,7 +50,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     const message = typeof payload?.error === 'string' && payload.error.trim()
       ? payload.error
       : res.statusText || `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   return res.json() as Promise<T>;
 }

@@ -1,7 +1,11 @@
-import type { DataTable, HealthIssueItem, HealthItems, MessageCenterItem } from '@hub/shared';
-import { X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { StatusChip } from '../components';
+import {
+  HEALTH_LISTS, isHealthListKey,
+  type DataTable, type DetailListItem, type HealthIssueItem, type HealthItems, type HealthListKey, type MessageCenterItem,
+} from '@hub/shared';
+import { useRef } from 'react';
+import { StatePanel, StatusChip } from '../components';
+import { DetailDrawer, listButton, useDrawerRoute } from './DetailDrawer';
+import { ItemTable, UnknownList } from './DetailPanel';
 
 type SelectedItem =
   | { kind: 'issue'; item: HealthIssueItem }
@@ -57,78 +61,91 @@ function fallbackFromTables(tables: DataTable[]): HealthItems {
   };
 }
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const HEALTH_PARAMS = ['panel', 'issue', 'message'];
+
+const issueRow = (i: HealthIssueItem): DetailListItem => ({ ref: i.id, title: i.title, subtitle: i.service, cells: [formatDate(i.startDateTime)] });
+
+/** The items behind a health count, from the data already on the page. */
+function HealthList({ list, data, collectedAt, onIssue, onMessage }: {
+  list: HealthListKey; data: HealthItems; collectedAt: string; onIssue: (id: string) => void; onMessage: (id: string) => void;
+}) {
+  if (list === 'health-changes') {
+    const at = Date.parse(collectedAt);
+    const due = data.messages
+      .filter((m) => m.actionRequiredByDateTime && Date.parse(m.actionRequiredByDateTime) > at)
+      .sort((a, b) => String(a.actionRequiredByDateTime).localeCompare(String(b.actionRequiredByDateTime)));
+    return (
+      <>
+        <p className="caption detail-total">{due.length} total</p>
+        <ItemTable
+          columns={['Change', 'Action by']}
+          items={due.map((m) => ({ ref: m.id, title: m.title, subtitle: m.services.join(', '), cells: [formatDate(m.actionRequiredByDateTime)] }))}
+          onOpen={onMessage}
+        />
+      </>
+    );
+  }
+
+  const omitted = data.omittedIssues ? <p className="detail-notice">{data.omittedIssues} older issues are not stored, so this list is shorter than the count.</p> : null;
+  if (list !== 'health-workloads') {
+    const issues = data.issues.filter((i) => (i.classification === 'incident') === (list === 'health-incidents'));
+    return (
+      <>
+        <p className="caption detail-total">{issues.length} total</p>
+        {omitted}
+        <ItemTable columns={['Issue', 'Started']} items={issues.map(issueRow)} onOpen={onIssue} />
+      </>
+    );
+  }
+
+  const groups = new Map<string, HealthIssueItem[]>();
+  for (const issue of data.issues) {
+    const key = issue.workload ?? issue.service;
+    groups.set(key, [...(groups.get(key) ?? []), issue]);
+  }
+  return (
+    <>
+      <p className="caption detail-total">
+        {groups.size} {groups.size === 1 ? 'workload' : 'workloads'}, {data.issues.length} open {data.issues.length === 1 ? 'issue' : 'issues'}
+      </p>
+      {omitted}
+      {[...groups].map(([key, issues]) => (
+        <section key={key} className="detail-section">
+          <h3>{[...new Set(issues.map((i) => i.service))].join(', ')}</h3>
+          <ItemTable columns={['Issue', 'Started']} items={issues.map((i) => ({ ...issueRow(i), subtitle: formatLabel(i.classification) }))} onOpen={onIssue} />
+        </section>
+      ))}
+    </>
+  );
+}
 
 export function HealthBoard({
   healthItems,
   tables,
+  collectedAt,
 }: {
   healthItems?: HealthItems;
   tables: DataTable[];
+  collectedAt: string;
 }) {
-  const [selected, setSelected] = useState<SelectedItem | null>(null);
-  const drawerRef = useRef<HTMLElement>(null);
-  const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const drawer = useDrawerRoute(HEALTH_PARAMS);
+  const boardRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastItem = useRef<string | null>(null);
   const data = healthItems ?? fallbackFromTables(tables);
+  const panel = drawer.params.get('panel');
 
-  const openItem = (item: SelectedItem) => {
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSelected(item);
-  };
-
-  const closeDrawer = () => {
-    setSelected(null);
-    requestAnimationFrame(() => returnFocusRef.current?.focus());
-  };
-
-  useEffect(() => {
-    if (!selected) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    closeBtnRef.current?.focus();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeDrawer();
-        return;
-      }
-      if (e.key === 'Tab') {
-        const drawer = drawerRef.current;
-        if (!drawer) return;
-        const focusables = Array.from(drawer.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-          (el) => el.offsetParent !== null || el === closeBtnRef.current,
-        );
-        if (focusables.length === 0) {
-          e.preventDefault();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        if (e.shiftKey) {
-          if (!active || active === first || !drawer.contains(active)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (!active || active === last || !drawer.contains(active)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [selected]);
+  const issueId = drawer.params.get('issue');
+  const messageId = issueId === null ? drawer.params.get('message') : null;
+  const openId = issueId ?? messageId;
+  if (openId) lastItem.current = openId;
+  else if (panel === null) lastItem.current = null;
+  const issue = data.issues.find((item) => item.id === issueId);
+  const message = data.messages.find((item) => item.id === messageId);
+  const selected: SelectedItem | null = issue ? { kind: 'issue', item: issue } : message ? { kind: 'message', item: message } : null;
 
   return (
-    <section className="section-block" aria-label="Service health and message center">
+    <section ref={boardRef} className="section-block" aria-label="Service health and message center">
       <div className="health-split-grid">
         <div className="card table-card">
           <div className="card-heading">
@@ -149,34 +166,20 @@ export function HealthBoard({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.issues.map((issue) => {
-                    const isSelected = selected?.kind === 'issue' && selected.item.id === issue.id;
-                    return (
-                      <tr
-                        key={issue.id}
-                        tabIndex={0}
-                        aria-haspopup="dialog"
-                        aria-expanded={isSelected}
-                        className={isSelected ? 'row-selected' : undefined}
-                        onClick={() => openItem({ kind: 'issue', item: issue })}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openItem({ kind: 'issue', item: issue });
-                          }
-                        }}
-                      >
-                        <td>{issue.service}</td>
-                        <td className="health-title-cell">{issue.title}</td>
-                        <td>
-                          <StatusChip status={issue.classification === 'incident' ? 'cr' : 'wn'}>
-                            {formatLabel(issue.classification)}
-                          </StatusChip>
-                        </td>
-                        <td className="audit-time">{formatDate(issue.startDateTime)}</td>
-                      </tr>
-                    );
-                  })}
+                  {data.issues.map((issue) => (
+                    <tr key={issue.id} className={openId === issue.id ? 'row-selected' : undefined} onClick={() => drawer.open('issue', issue.id)}>
+                      <td>{issue.service}</td>
+                      <td className="health-title-cell">
+                        <button type="button" className="row-open" aria-haspopup="dialog" data-item={issue.id}>{issue.title}</button>
+                      </td>
+                      <td>
+                        <StatusChip status={issue.classification === 'incident' ? 'cr' : 'wn'}>
+                          {formatLabel(issue.classification)}
+                        </StatusChip>
+                      </td>
+                      <td className="audit-time">{formatDate(issue.startDateTime)}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -207,29 +210,15 @@ export function HealthBoard({
                 </thead>
                 <tbody>
                   {data.messages.map((msg) => {
-                    const isSelected = selected?.kind === 'message' && selected.item.id === msg.id;
                     const needsAction =
                       !!msg.actionRequiredByDateTime &&
                       Date.parse(msg.actionRequiredByDateTime) > Date.now();
                     return (
-                      <tr
-                        key={msg.id}
-                        tabIndex={0}
-                        aria-haspopup="dialog"
-                        aria-expanded={isSelected}
-                        className={isSelected ? 'row-selected' : undefined}
-                        onClick={() => openItem({ kind: 'message', item: msg })}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            openItem({ kind: 'message', item: msg });
-                          }
-                        }}
-                      >
+                      <tr key={msg.id} className={openId === msg.id ? 'row-selected' : undefined} onClick={() => drawer.open('message', msg.id)}>
                         <td className="health-title-cell">
-                          {msg.title}
+                          <button type="button" className="row-open" aria-haspopup="dialog" data-item={msg.id}>{msg.title}</button>
                           {msg.isMajorChange && (
-                            <span className="caption"> · Major change</span>
+                            <span className="caption">Major change</span>
                           )}
                         </td>
                         <td>
@@ -251,149 +240,143 @@ export function HealthBoard({
         </div>
       </div>
 
-      {selected && (
-        <>
-          <div
-            className="detail-drawer-backdrop"
-            onClick={closeDrawer}
-            aria-hidden="true"
-          />
-          <aside
-            ref={drawerRef}
-            className="detail-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="health-drawer-title"
-          >
-            <div className="detail-drawer-header">
-              <div>
-                <span className="caption">
-                  {selected.kind === 'issue' ? 'Service health' : 'Message center'} · {selected.item.id}
-                </span>
-                <h2 id="health-drawer-title">{selected.item.title}</h2>
-              </div>
-              <button
-                ref={closeBtnRef}
-                type="button"
-                className="icon-btn"
-                onClick={closeDrawer}
-                aria-label="Close details"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
+      {openId === null && panel !== null && !isHealthListKey(panel) && (
+        <UnknownList onClose={drawer.close} returnFocus={() => null} />
+      )}
+
+      {(openId !== null || isHealthListKey(panel)) && (
+        <DetailDrawer
+          title={openId === null && isHealthListKey(panel) ? HEALTH_LISTS[panel] : selected?.item.title ?? 'Not found'}
+          caption={openId === null ? `Collected ${formatDateTime(collectedAt)}` : `${issueId !== null ? 'Service health' : 'Message center'} · ${openId}`}
+          view={openId ?? 'list'}
+          onClose={drawer.close}
+          onBack={openId !== null && isHealthListKey(panel) ? () => drawer.back(issueId !== null ? 'issue' : 'message') : undefined}
+          viewFocus={() => (openId === null
+            ? Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-item]') ?? []).find((el) => el.dataset.item === lastItem.current)
+            : null)}
+          returnFocus={() => (panel !== null ? listButton(panel) : Array.from(boardRef.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])
+            .find((el) => el.dataset.item === openId))}
+        >
+          {openId === null && isHealthListKey(panel) ? (
+            <div ref={listRef}>
+              <HealthList
+                list={panel}
+                data={data}
+                collectedAt={collectedAt}
+                onIssue={(id) => drawer.open('issue', id)}
+                onMessage={(id) => drawer.open('message', id)}
+              />
             </div>
+          ) : !selected ? (
+            <StatePanel state="empty" title="No longer active" description="The latest collection does not include this item. It may have been resolved." />
+          ) : selected.kind === 'issue' ? (
+            <>
+              <dl className="detail-meta-grid">
+                <div>
+                  <dt>Service</dt>
+                  <dd>{selected.item.service}</dd>
+                </div>
+                <div>
+                  <dt>Classification</dt>
+                  <dd>
+                    <StatusChip status={selected.item.classification === 'incident' ? 'cr' : 'wn'}>
+                      {formatLabel(selected.item.classification)}
+                    </StatusChip>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>{formatLabel(selected.item.status)}</dd>
+                </div>
+                {selected.item.feature && (
+                  <div>
+                    <dt>Feature</dt>
+                    <dd>{selected.item.feature}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Started</dt>
+                  <dd>{formatDateTime(selected.item.startDateTime)}</dd>
+                </div>
+                <div>
+                  <dt>Last updated</dt>
+                  <dd>{formatDateTime(selected.item.lastModifiedDateTime)}</dd>
+                </div>
+              </dl>
 
-            <div className="detail-drawer-body">
-              {selected.kind === 'issue' ? (
-                <>
-                  <dl className="detail-meta-grid">
-                    <div>
-                      <dt>Service</dt>
-                      <dd>{selected.item.service}</dd>
-                    </div>
-                    <div>
-                      <dt>Classification</dt>
-                      <dd>
-                        <StatusChip status={selected.item.classification === 'incident' ? 'cr' : 'wn'}>
-                          {formatLabel(selected.item.classification)}
-                        </StatusChip>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Status</dt>
-                      <dd>{formatLabel(selected.item.status)}</dd>
-                    </div>
-                    {selected.item.feature && (
-                      <div>
-                        <dt>Feature</dt>
-                        <dd>{selected.item.feature}</dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>Started</dt>
-                      <dd>{formatDateTime(selected.item.startDateTime)}</dd>
-                    </div>
-                    <div>
-                      <dt>Last updated</dt>
-                      <dd>{formatDateTime(selected.item.lastModifiedDateTime)}</dd>
-                    </div>
-                  </dl>
-
-                  {selected.item.impactDescription && (
-                    <div className="detail-section">
-                      <h3>User impact</h3>
-                      <p className="detail-pre">{selected.item.impactDescription}</p>
-                    </div>
-                  )}
-
-                  {selected.item.posts && selected.item.posts.length > 0 && (
-                    <div className="detail-section">
-                      <h3>Latest updates</h3>
-                      <div className="detail-posts">
-                        {selected.item.posts.map((post, i) => (
-                          <article key={i} className="detail-post">
-                            {post.createdDateTime && (
-                              <span className="caption">{formatDateTime(post.createdDateTime)}</span>
-                            )}
-                            <p className="detail-pre">{post.description}</p>
-                          </article>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <dl className="detail-meta-grid">
-                    <div>
-                      <dt>Category</dt>
-                      <dd>{formatLabel(selected.item.category)}</dd>
-                    </div>
-                    {selected.item.severity && (
-                      <div>
-                        <dt>Severity</dt>
-                        <dd>{formatLabel(selected.item.severity)}</dd>
-                      </div>
-                    )}
-                    {selected.item.services.length > 0 && (
-                      <div>
-                        <dt>Services</dt>
-                        <dd>{selected.item.services.join(', ')}</dd>
-                      </div>
-                    )}
-                    <div>
-                      <dt>Action required by</dt>
-                      <dd>{formatDate(selected.item.actionRequiredByDateTime)}</dd>
-                    </div>
-                    <div>
-                      <dt>Last updated</dt>
-                      <dd>{formatDateTime(selected.item.lastModifiedDateTime ?? selected.item.startDateTime)}</dd>
-                    </div>
-                    {selected.item.isMajorChange && (
-                      <div>
-                        <dt>Change type</dt>
-                        <dd>
-                          <StatusChip status="wn">Major change</StatusChip>
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-
-                  {selected.item.body ? (
-                    <div className="detail-section">
-                      <h3>Summary</h3>
-                      <p className="detail-pre">{selected.item.body}</p>
-                    </div>
-                  ) : (
-                    <p className="caption">
-                      Refresh the Health page after deploying the latest backend to load full message details.
-                    </p>
-                  )}
-                </>
+              {selected.item.impactDescription && (
+                <div className="detail-section">
+                  <h3>User impact</h3>
+                  <p className="detail-pre">{selected.item.impactDescription}</p>
+                </div>
               )}
-            </div>
-          </aside>
-        </>
+
+              {selected.item.posts && selected.item.posts.length > 0 && (
+                <div className="detail-section">
+                  <h3>Latest updates</h3>
+                  <div className="detail-posts">
+                    {selected.item.posts.map((post, i) => (
+                      <article key={i} className="detail-post">
+                        {post.createdDateTime && (
+                          <span className="caption">{formatDateTime(post.createdDateTime)}</span>
+                        )}
+                        <p className="detail-pre">{post.description}</p>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <dl className="detail-meta-grid">
+                <div>
+                  <dt>Category</dt>
+                  <dd>{formatLabel(selected.item.category)}</dd>
+                </div>
+                {selected.item.severity && (
+                  <div>
+                    <dt>Severity</dt>
+                    <dd>{formatLabel(selected.item.severity)}</dd>
+                  </div>
+                )}
+                {selected.item.services.length > 0 && (
+                  <div>
+                    <dt>Services</dt>
+                    <dd>{selected.item.services.join(', ')}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Action required by</dt>
+                  <dd>{formatDate(selected.item.actionRequiredByDateTime)}</dd>
+                </div>
+                <div>
+                  <dt>Last updated</dt>
+                  <dd>{formatDateTime(selected.item.lastModifiedDateTime ?? selected.item.startDateTime)}</dd>
+                </div>
+                {selected.item.isMajorChange && (
+                  <div>
+                    <dt>Change type</dt>
+                    <dd>
+                      <StatusChip status="wn">Major change</StatusChip>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              {selected.item.body ? (
+                <div className="detail-section">
+                  <h3>Summary</h3>
+                  <p className="detail-pre">{selected.item.body}</p>
+                </div>
+              ) : (
+                <p className="caption">
+                  Refresh the Health page after deploying the latest backend to load full message details.
+                </p>
+              )}
+            </>
+          )}
+        </DetailDrawer>
       )}
     </section>
   );

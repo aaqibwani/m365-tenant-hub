@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ServiceKey, ServiceSnapshot } from '@hub/shared';
+import { DETAIL_SOURCES, type DetailSource, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
 import pg from 'pg';
 import { cfg } from './config';
+import { sourcesFor, type StoredList } from './details';
 
 export type TenantStatus = 'pending' | 'active' | 'revoked';
 
@@ -69,12 +70,47 @@ export async function withTenant<T>(tid: string, fn: (c: pg.PoolClient) => Promi
   }
 }
 
-export const saveSnapshot = (tid: string, s: ServiceSnapshot) =>
-  withTenant(tid, (c) =>
-    c.query('insert into snapshots (tenant_id, service, collected_at, ok, payload) values ($1, $2, $3, $4, $5)', [
+// The snapshot and its lists are saved together, so a list always matches its KPI. Lists the
+// collection did not return are deleted: an old list must not stand next to a newer count.
+export const saveSnapshot = (tid: string, s: ServiceSnapshot, lists: StoredList[] = []) =>
+  withTenant(tid, async (c) => {
+    await c.query('insert into snapshots (tenant_id, service, collected_at, ok, payload) values ($1, $2, $3, $4, $5)', [
       tid, s.service, s.collectedAt, !s.error, { ...s, source: 'graph-v1' },
-    ]),
-  );
+    ]);
+    if (!sourcesFor(s.service).length) return;
+    await c.query('delete from detail_lists where tenant_id = $1 and service = $2', [tid, s.service]);
+    if (!lists.length) return;
+    // The row lock makes a concurrent revocation wait, so its delete also removes these lists.
+    const tenant = await c.query('select status from tenants where tenant_id = $1 for share', [tid]);
+    if (tenant.rows[0]?.status === 'revoked') return;
+    for (const list of lists) {
+      await c.query(
+        `insert into detail_lists (tenant_id, service, list_key, collected_at, totals, notes, items) values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (tenant_id, service, list_key) do update set
+           collected_at = excluded.collected_at, totals = excluded.totals, notes = excluded.notes, items = excluded.items`,
+        [
+          tid, s.service, list.source, s.collectedAt,
+          JSON.stringify(list.totals), JSON.stringify(list.notes), JSON.stringify(list.items),
+        ],
+      );
+    }
+  });
+
+// Lists name people, so they expire within a day when collection stops, well before snapshots do.
+const LIST_MAX_AGE_MINUTES = Math.max(24 * 60, Math.ceil(3 * cfg.COLLECT_MINUTES));
+
+export const loadList = (tid: string, source: DetailSource) =>
+  withTenant(tid, async (c): Promise<(StoredList & { collectedAt: string }) | undefined> => {
+    const r = await c.query(
+      `select collected_at, totals, notes, items from detail_lists where tenant_id = $1 and service = $2 and list_key = $3
+       and collected_at > now() - make_interval(mins => $4::int)`,
+      [tid, DETAIL_SOURCES[source].service, source, LIST_MAX_AGE_MINUTES],
+    );
+    const row = r.rows[0];
+    return row && {
+      source, collectedAt: (row.collected_at as Date).toISOString(), totals: row.totals, notes: row.notes, items: row.items,
+    };
+  });
 
 // A pre-upgrade snapshot can contain mixed sources, including sample rows in user
 // lookup. Treat it as a cache miss and let the normal first-load path refresh it.
@@ -100,6 +136,7 @@ export const prune = (tid: string) =>
     await c.query('delete from snapshots where tenant_id = $1 and collected_at < now() - make_interval(days => $2::int)', [tid, cfg.RETENTION_DAYS]);
     await c.query(`delete from insight_history where tenant_id = $1 and observed_at < now() -
       make_interval(days => least($2::int, case when kind = 'blocks' then 1 else 30 end))`, [tid, cfg.RETENTION_DAYS]);
+    await c.query('delete from detail_lists where tenant_id = $1 and collected_at < now() - make_interval(mins => $2::int)', [tid, LIST_MAX_AGE_MINUTES]);
   });
 
 // Records a tenant the first time one of its users calls the API and returns its status.
@@ -130,8 +167,8 @@ export async function registerTenant(tid: string, status: TenantStatus): Promise
   return r.rows[0]?.status === 'active' && r.rows[0]?.consent_verified === true;
 }
 
-export const setTenantStatus = (tid: string, status: TenantStatus) =>
-  pool.query(
+export async function setTenantStatus(tid: string, status: TenantStatus) {
+  await pool.query(
     `insert into tenants (tenant_id, status, consented_at, consent_verified)
      values ($1, $2, case when $2 = 'active' then now() else null end, $2 = 'active')
      on conflict (tenant_id) do update set
@@ -140,6 +177,11 @@ export const setTenantStatus = (tid: string, status: TenantStatus) =>
        consent_verified = case when excluded.status = 'active' then true else tenants.consent_verified end`,
     [tid, status],
   );
+  // After the status is committed, so a failed delete cannot undo the revocation.
+  if (status === 'revoked') {
+    await withTenant(tid, (c) => c.query('delete from detail_lists where tenant_id = $1', [tid]));
+  }
+}
 
 // A successful collection proves consent exists, whichever way it was granted.
 export const markActive = (tid: string) =>

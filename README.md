@@ -13,7 +13,7 @@ frontend/  React, Vite and TypeScript SPA: MSAL sign-in, React Router, TanStack 
 1. An operator signs in to the SPA with a work account from any tenant (MSAL, `organizations` authority) and gets an access token for this app's own API.
 2. The API validates the token: signature, audience, issuer for the token's `tid`, an optional tenant allow-list, and the `Hub.Reader` app role. The first call from a new tenant registers it as `pending`; a `revoked` tenant is refused.
 3. A scheduler collects every `active` tenant every `COLLECT_MINUTES` with app-only Graph tokens (client credentials against `https://login.microsoftonline.com/{tid}`) and stores snapshots in Postgres. Pages read the latest snapshot, so they load instantly, and `RETENTION_DAYS` of history is kept for trends.
-4. A tenant's first visit starts a collection and the UI polls until it finishes. Refresh is rate-limited per tenant (`REFRESH_COOLDOWN_SECONDS`).
+4. A tenant's first visit starts a collection and the UI polls until it finishes. Refresh is rate-limited per tenant (`REFRESH_COOLDOWN_SECONDS`). Opening items from a list is limited to 60 a minute per tenant on each API instance.
 5. All live M365 metrics come from Microsoft Graph v1.0 or history of those reads. Missing consent or licensing can produce an unavailable finding or service. The Hub does not fall back to local scripts, uploaded reports, DNS or admin APIs.
 
 ## Render deployment
@@ -21,7 +21,7 @@ frontend/  React, Vite and TypeScript SPA: MSAL sign-in, React Router, TanStack 
 The blueprint (`render.yaml`) uses a Node web service, a static frontend and hosted PostgreSQL. No connection to an operator's computer is required.
 
 1. Set `CLIENT_ID` and a backend-only `CLIENT_SECRET` for **one** Entra app. Alternatively, use a certificate for that app via `CLIENT_CERT_PATH` pointing to a Render Secret File. Never put a credential in a `VITE_` variable.
-2. The blueprint takes `VITE_CLIENT_ID` from the API's `CLIENT_ID`. For manually configured services, set both to the same public application ID. Set `VITE_API_URL` and `BACKEND_URL` to the HTTPS API origin, and `FRONTEND_URL` to the HTTPS frontend origin. Configure `DATABASE_URL` and a persistent `STATE_SECRET` on the backend.
+2. The blueprint takes `VITE_CLIENT_ID` from the API's `CLIENT_ID`. For manually configured services, set both to the same public application ID. Set `VITE_API_URL` and `BACKEND_URL` to the HTTPS API origin, and `FRONTEND_URL` to the HTTPS frontend origin. Configure `DATABASE_URL` and a persistent `STATE_SECRET` on the backend. Also set `DETAIL_REF_SECRET` (at least 32 random characters) to turn on the lists behind KPI counts; without it the app runs, but those lists show as unavailable.
 3. Register the hosted SPA origin and the API's `/api/consent/callback` as the SPA and Web redirects respectively. Grant only the Graph **application** permissions needed below, assign Hub roles and complete tenant consent. Graph usage reports can redirect to a short-lived Microsoft report download; the Hub sends no Graph token to the download host.
 4. Deploy both services. The first refresh ignores older mixed-source snapshots. Existing imported results are not read or deleted. Remove obsolete worker, admin API and external snapshot settings from Render. Review obsolete permissions and role assignments in Entra before revoking them; keep permissions used by native checks.
 
@@ -41,7 +41,7 @@ The free API tier can sleep. Use an always-on service and durable database for c
 
 1. An authorized administrator opens the tenant consent link from `GET /api/onboarding`. The link carries a signed `state`, so the callback can only activate a tenant we issued a link for. Consent marks the tenant `active` and starts a collection.
 2. In that tenant's Enterprise applications, set **Assignment required** and assign the L3 group to `Hub.Reader`. Without this, any user in the tenant could sign in and read its security data.
-3. Offboarding: `npm run tenants -w backend -- revoke <tenant-id>` stops collection and refuses the tenant's users. `list` and `activate` are also available.
+3. Offboarding: `npm run tenants -w backend -- revoke <tenant-id>` stops collection, refuses the tenant's users and deletes its stored item lists. `list` and `activate` are also available.
 
 ## Optional local development
 
@@ -71,9 +71,13 @@ Migrations in `backend/migrations` are idempotent and run at startup as `MIGRATE
 
 ```sql
 create role hub_app login password '<strong password>';
-grant select, insert, update, delete on tenants, snapshots, insight_history to hub_app;
+grant select, insert, update, delete on tenants, snapshots, insight_history, detail_lists to hub_app;
 grant usage on all sequences in schema public to hub_app;
 ```
+
+Migration `004` grants `detail_lists` to `hub_app` when that role exists. If your restricted role has another name, grant it access before the API collects: lists are saved in the same transaction as snapshots, so a missing grant stops collection for every service that has lists.
+
+`detail_lists` holds the items behind a KPI, including names, sign-in names, device names and, for quarantined email, the sender, recipient and subject. Only the latest collection is kept, up to 5,000 items per list. A list is replaced on every collection, removed when its data can no longer be read, and deleted when the tenant is revoked. If collection stops, a list is no longer shown after 24 hours (or three collection intervals, if longer) and the scheduler deletes it on its next run.
 
 `backend/test/store.test.ts` checks the isolation against a real Postgres. Run it with `TEST_ADMIN_URL` set to an owner connection, `MIGRATE_DATABASE_URL` set to the same URL, and `DATABASE_URL` set to `hub_app`.
 
@@ -121,6 +125,28 @@ No mail content, hunting, site-wide or write permission is needed for I14, I06, 
 | `eDiscovery.Read.All` | eDiscovery cases |
 | `SharePointTenantSettings.Read.All` | Tenant external sharing level |
 | `Sites.Read.All` | Real-time SharePoint site inventory (`GET /sites/getAllSites`); without it, falls back to the usage report |
+
+### Item details
+
+Select a KPI count on a service page to see the items behind it. Counts that are zero or `n/a`, storage totals and tenant settings do not open. Neither does **Total user mailboxes**, because Microsoft counts it in a different report from the one that names mailboxes.
+
+Lists are saved during collection with the permissions the KPIs already use. Anyone with `Hub.Reader` can open them, except **QUARANTINED emails**, which also needs `Hub.TraceReader`. Opening an item reads its other sections live. A missing permission affects only its own section.
+
+| Item | Permission for the live sections |
+|------------|---------|
+| User | `User.Read.All` (account, groups and roles), `Group.Read.All` (group names), `UserAuthenticationMethod.Read.All` ([registered methods](https://learn.microsoft.com/graph/api/authentication-list-methods?view=graph-rest-1.0): types only, never phone numbers, addresses or key IDs) |
+| Mailbox | `User.Read.All` (account), `MailboxSettings.Read` ([mailbox settings](https://learn.microsoft.com/graph/api/user-get-mailboxsettings?view=graph-rest-1.0): type, time zone and whether automatic replies are on, never their text) |
+| OneDrive account | `User.Read.All` (account), `Files.Read.All` or `Sites.Read.All` (current storage) |
+| SharePoint site | `Sites.Read.All` |
+| Team | `Group.Read.All` and `User.Read.All` (settings and owners) |
+| Device | `DeviceManagementManagedDevices.Read.All`; serial number, IMEI and phone number are never requested |
+| Incident, alert, eDiscovery case | `SecurityIncident.Read.All`, `SecurityAlert.Read.All`, `eDiscovery.Read.All` |
+| App credential | `Application.Read.All` (app owners) |
+
+`UserAuthenticationMethod.Read.All` and `MailboxSettings.Read` are used only here.
+
+Some lists can cover only part of the tenant, and the panel says so when a limit is reached: DLP alerts come from the 200 most recent alerts, Defender for Office 365 alerts from the 100 most recent, and team ownership is checked for up to 1,000 teams.
+Microsoft 365 [hides names in usage reports by default](https://learn.microsoft.com/microsoft-365/admin/activity-reports/activity-reports). Mailboxes and OneDrive accounts then appear as "Concealed mailbox 1" and so on, without live sections. To show names, a Global Administrator can turn the setting off under **Settings > Org settings > Services > Reports**.
 
 ### Service overview
 

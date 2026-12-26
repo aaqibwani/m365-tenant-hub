@@ -120,7 +120,7 @@ ${date(1)},40,20,${date(2)},7`;
       { id: id(1), accountEnabled: true, userType: 'Guest' },
     ]);
     const metrics = await userInventory({ list } as unknown as Graph, now);
-    expect(list.mock.calls[1]).toEqual(['/users?$select=id,accountEnabled,userType&$top=999']);
+    expect(list.mock.calls[1]).toEqual(['/users?$select=id,accountEnabled,userType,displayName,userPrincipalName&$top=999']);
     expect(metrics.map(k => k.value)).toEqual(['1', 'n/a', '0', '1']);
     expect(metrics[1].hint).toContain('AuditLog.Read.All');
   });

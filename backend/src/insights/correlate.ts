@@ -25,6 +25,7 @@ export function correlateInsights(snapshots: ServiceSnapshot[]): CorrelatedInsig
       title: 'Identity risk with sign-in failure spike',
       detail: `${riskyUsers} high-risk users and a sustained interactive failure cluster. Check Entra logs before linking the two.`,
       services: ['entra'],
+      path: '/entra',
     });
   }
 
@@ -36,6 +37,7 @@ export function correlateInsights(snapshots: ServiceSnapshot[]): CorrelatedInsig
       title: 'DLP alert backlog',
       detail: `${staleDlp} DLP alerts open more than 3 days—users may be blocked repeatedly until triaged.`,
       services: ['purview'],
+      path: '/purview',
     });
   }
 

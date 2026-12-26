@@ -1,16 +1,20 @@
-import type {
-  AuditHours,
-  AuditLogEntry,
-  AuditLogsPayload,
-  CorrelatedInsight,
-  DeliveryInput,
-  DeliveryResult,
-  OverviewPayload,
-  ServiceChart,
-  ServiceKey,
-  ServiceSnapshot,
+import {
+  type AuditHours,
+  type AuditLogEntry,
+  type AuditLogsPayload,
+  type CorrelatedInsight,
+  type DeliveryInput,
+  type DeliveryResult,
+  type DetailListKey,
+  type DetailListPage,
+  type EntityDetail,
+  type OverviewPayload,
+  type ServiceChart,
+  type ServiceKey,
+  type ServiceSnapshot,
 } from '@hub/shared';
 import type { DashboardClient } from './client';
+import { DEMO_NO_MFA, DEMO_QUARANTINED, demoItem, demoList } from './demoLists';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -31,7 +35,6 @@ function buildDefenderDemoCharts(): ServiceChart[] {
   const hphish = [1, 1, 0, 1, 1, 0, 0, 1, 1, 2, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 2, 2, 1, 1, 0, 1, 6, 9];
   const malware = [0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 1, 2];
   const spoof = [1, 2, 2, 1, 2, 1, 1, 2, 2, 3, 2, 1, 1, 0, 2, 2, 3, 2, 2, 1, 1, 2, 3, 3, 2, 2, 1, 2, 6, 9];
-  const quarantined = [13, 16, 17, 14, 17, 8, 7, 16, 17, 21, 16, 14, 9, 8, 17, 19, 18, 15, 17, 9, 8, 17, 21, 24, 19, 18, 10, 11, 44, 57];
 
   return [
     {
@@ -62,6 +65,20 @@ function buildDefenderDemoCharts(): ServiceChart[] {
       })),
     },
     {
+      id: 'defender-quarantined-30d',
+      kind: 'timeseries',
+      variant: 'area',
+      compact: true,
+      title: 'Quarantined emails (last 30 days)',
+      subtitle: 'Daily messages held in quarantine',
+      unit: 'emails',
+      series: [{ key: 'quarantined', label: 'Quarantined', tone: 'warning' }],
+      points: DEMO_QUARANTINED.map((q, i) => ({
+        label: shortDateAgo(29 - i),
+        values: { quarantined: q },
+      })),
+    },
+    {
       id: 'defender-severity-breakdown',
       kind: 'bars',
       orientation: 'horizontal',
@@ -73,19 +90,6 @@ function buildDefenderDemoCharts(): ServiceChart[] {
         { label: 'Medium severity', value: 5, tone: 'warning', detail: '2 incidents · 3 MDO alerts' },
         { label: 'Low severity', value: 0, tone: 'info', detail: '0 open' },
       ],
-    },
-    {
-      id: 'defender-quarantined-30d',
-      kind: 'timeseries',
-      variant: 'area',
-      title: 'Quarantined emails (last 30 days)',
-      subtitle: 'Daily messages held in quarantine',
-      unit: 'emails',
-      series: [{ key: 'quarantined', label: 'Quarantined', tone: 'warning' }],
-      points: quarantined.map((q, i) => ({
-        label: shortDateAgo(29 - i),
-        values: { quarantined: q },
-      })),
     },
   ];
 }
@@ -123,6 +127,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Total users',
+          listKey: 'users-all',
           value: '1482',
           status: 'in',
           statusText: 'Inventory',
@@ -131,6 +136,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Active users',
+          listKey: 'users-active-90',
           value: '1246',
           status: 'in',
           statusText: '90 days',
@@ -140,6 +146,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Disabled users',
+          listKey: 'users-disabled',
           value: '88',
           status: 'in',
           statusText: 'Inventory',
@@ -148,6 +155,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Guest users',
+          listKey: 'users-guest',
           value: '142',
           status: 'in',
           statusText: 'Inventory',
@@ -155,6 +163,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'High-risk users',
+          listKey: 'users-high-risk',
           value: '2',
           status: 'cr',
           statusText: 'Investigate',
@@ -162,13 +171,15 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Users without MFA',
-          value: '14',
+          value: String(DEMO_NO_MFA.total),
           status: 'cr',
-          statusText: '2 admins',
+          statusText: `${DEMO_NO_MFA.admins} admins`,
+          listKey: 'users-without-mfa',
           hint: 'No MFA method registered in authentication methods report',
         },
         {
           label: 'App credentials expiring in 30 days',
+          listKey: 'credentials-expiring',
           value: '4',
           status: 'wn',
           statusText: 'Review',
@@ -244,31 +255,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           },
         },
       ],
-      tables: [
-        {
-          title: 'Users without MFA (admins first)',
-          columns: ['User', 'Admin'],
-          rows: [
-            ['svc-backup-admin@contoso.com', 'Yes'],
-            ['temp.helpdesk@contoso.com', 'Yes'],
-            ['megan.bowen@contoso.com', 'No'],
-            ['nestor.wilke@contoso.com', 'No'],
-            ['patti.fernandez@contoso.com', 'No'],
-            ['diego.siciliani@contoso.com', 'No'],
-            ['johanna.lorenz@contoso.com', 'No'],
-          ],
-        },
-        {
-          title: 'Apps with expiring credentials',
-          columns: ['App', 'Type', 'Days left'],
-          rows: [
-            ['ERP Invoice Sync', 'Secret', '6'],
-            ['HR Onboarding Connector', 'Secret', '14'],
-            ['Legacy SharePoint Exporter', 'Certificate', '22'],
-            ['Finance BI Gateway', 'Secret', '29'],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
         buildEntraSignInTrend(),
         {
@@ -293,7 +280,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           title: 'Directory activity & MFA coverage',
           subtitle: 'Share of 1,482 total directory accounts',
           items: [
-            { label: 'MFA registered', value: 1468, max: 1482, valueText: '1,468 (99.1%)', tone: 'success', detail: '14 without MFA (2 admins)' },
+            { label: 'MFA registered', value: 1468, max: 1482, valueText: '1,468 (99.1%)', tone: 'success', detail: `${DEMO_NO_MFA.total} without MFA (${DEMO_NO_MFA.admins} admins)` },
             { label: 'Active in last 90 days', value: 1246, max: 1482, valueText: '1,246 (84.1%)', tone: 'primary' },
             { label: 'Active in last 30 days', value: 1184, max: 1482, valueText: '1,184 (79.9%)', tone: 'info' },
             { label: 'External guest accounts', value: 142, max: 1482, valueText: '142 (9.6%)', tone: 'warning' },
@@ -310,6 +297,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Open incidents',
+          listKey: 'incidents-open',
           value: '3',
           status: 'cr',
           statusText: '1 high',
@@ -317,6 +305,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'High-severity incidents',
+          listKey: 'incidents-high',
           value: '1',
           status: 'cr',
           statusText: 'Investigate',
@@ -324,55 +313,15 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Open Defender for Office 365 alerts',
+          listKey: 'mail-alerts-open',
           value: '4',
           status: 'wn',
           statusText: 'Review',
           hint: 'Among the 19 most recent open alerts across Defender services',
         },
         {
-          label: 'SPAM emails',
-          value: '1842',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'Normal-confidence spam emails in the last 30 days (EmailEvents)',
-        },
-        {
-          label: 'HSPM emails',
-          value: '416',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'High-confidence spam emails in the last 30 days (EmailEvents)',
-        },
-        {
-          label: 'PHISH emails',
-          value: '129',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'Normal-confidence phishing emails in the last 30 days (EmailEvents)',
-        },
-        {
-          label: 'HPHISH emails',
-          value: '37',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'High-confidence phishing emails in the last 30 days (EmailEvents)',
-        },
-        {
-          label: 'MALWARE emails',
-          value: '12',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'Malware emails detected in the last 30 days (EmailEvents)',
-        },
-        {
-          label: 'SPOOF emails',
-          value: '64',
-          status: 'in',
-          statusText: '30 days',
-          hint: 'Spoofed emails detected in the last 30 days (EmailEvents)',
-        },
-        {
           label: 'QUARANTINED emails',
+          listKey: 'emails-quarantined',
           value: '518',
           status: 'in',
           statusText: '30 days',
@@ -443,27 +392,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Review training outcomes and schedule the next exercise.',
         },
       ],
-      tables: [
-        {
-          title: 'Open incidents (Defender XDR)',
-          columns: ['Incident', 'Severity', 'Created'],
-          rows: [
-            ['Multi-stage credential phishing campaign targeting Finance', 'high', dateAgo(1)],
-            ['Suspicious inbox forwarding rule after impossible travel sign-in', 'medium', dateAgo(0)],
-            ['Multiple malicious URL clicks blocked by Safe Links', 'medium', dateAgo(0)],
-          ],
-        },
-        {
-          title: 'Open email and collaboration alerts',
-          columns: ['Alert', 'Severity', 'Source'],
-          rows: [
-            ['Email messages containing phish URLs removed after delivery (ZAP)', 'high', 'microsoftDefenderForOffice365'],
-            ['User reported message confirmed as credential phishing', 'medium', 'microsoftDefenderForOffice365'],
-            ['Suspicious spoofed invoice from lookalike vendor domain', 'medium', 'microsoftDefenderForOffice365'],
-            ['Attachment detonated as TrojanDownloader in Safe Attachments', 'medium', 'microsoftDefenderForOffice365'],
-          ],
-        },
-      ],
+      tables: [],
       charts: buildDefenderDemoCharts(),
     },
 
@@ -481,6 +410,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Mailboxes at 90% of quota or more',
+          listKey: 'mailboxes-near-quota',
           value: '7',
           status: 'wn',
           statusText: '2 at limit',
@@ -488,6 +418,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Inactive mailboxes, 90 days',
+          listKey: 'mailboxes-inactive',
           value: '43',
           status: 'in',
           statusText: 'Reclaim',
@@ -551,21 +482,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Block direct sign-in on shared mailboxes and grant delegated Full Access / Send As permissions instead.',
         },
       ],
-      tables: [
-        {
-          title: 'Mailboxes nearest quota',
-          columns: ['Owner', 'Usage', 'Used'],
-          rows: [
-            ['ap-invoices@contoso.com', '100%', '99.8 GB'],
-            ['legal.archive@contoso.com', '99%', '99.1 GB'],
-            ['miriam.graham@contoso.com', '96%', '96.0 GB'],
-            ['alex.wilber@contoso.com', '94%', '94.2 GB'],
-            ['adele.vance@contoso.com', '93%', '46.5 GB'],
-            ['sales.ops@contoso.com', '92%', '92.1 GB'],
-            ['henrietta.mueller@contoso.com', '91%', '45.5 GB'],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
         {
           id: 'exchange-quota-distribution',
@@ -591,6 +508,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Total sites',
+          listKey: 'sites-all',
           value: '418',
           status: 'in',
           statusText: 'Inventory',
@@ -599,6 +517,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Active sites',
+          listKey: 'sites-active-90',
           value: '302',
           status: 'in',
           statusText: '90 days',
@@ -608,6 +527,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Inactive sites',
+          listKey: 'sites-inactive-90',
           value: '116',
           status: 'in',
           statusText: '90 days',
@@ -617,6 +537,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Sites at 90% of reported allocation or more',
+          listKey: 'sites-near-allocation',
           value: '3',
           status: 'wn',
           statusText: '1 at limit',
@@ -682,34 +603,8 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Verify site-level overrides do not relax sharing on confidential workspaces.',
         },
       ],
-      tables: [
-        {
-          title: 'Sites nearest reported allocation',
-          columns: ['Site', 'Usage', 'Used'],
-          rows: [
-            ['https://contoso.sharepoint.com/sites/MediaAssets', '100%', '4.2 TB'],
-            ['https://contoso.sharepoint.com/sites/ProductEngineering', '94%', '3.1 TB'],
-            ['https://contoso.sharepoint.com/sites/CustomerMigrations', '91%', '1.8 TB'],
-            ['https://contoso.sharepoint.com/sites/BrandDesign', '84%', '1.4 TB'],
-            ['https://contoso.sharepoint.com/sites/FieldOperations', '79%', '1.1 TB'],
-            ['https://contoso.sharepoint.com/sites/LegalDiscovery', '73%', '920.0 GB'],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
-        {
-          id: 'capacity-trend-sharepoint',
-          kind: 'timeseries',
-          variant: 'area',
-          title: 'SharePoint storage trend (14d)',
-          subtitle: 'Total storage across 418 sites · led by Media Assets & Product Engineering',
-          unit: 'TB',
-          series: [{ key: 'tb', label: 'Storage used', tone: 'primary' }],
-          points: [18.58, 18.6, 18.63, 18.66, 18.69, 18.7, 18.72, 18.75, 18.78, 18.81, 18.84, 18.86, 18.88, 18.9].map((tb, i) => ({
-            label: shortDateAgo(13 - i),
-            values: { tb },
-          })),
-        },
         {
           id: 'sharepoint-top-sites',
           kind: 'progress',
@@ -724,6 +619,19 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
             { label: 'LegalDiscovery', value: 0.92, max: 4.2, valueText: '920 GB', tone: 'primary', detail: '73% of allocation' },
           ],
         },
+        {
+          id: 'capacity-trend-sharepoint',
+          kind: 'timeseries',
+          variant: 'area',
+          title: 'SharePoint storage trend (14d)',
+          subtitle: 'Total storage across 418 sites · led by Media Assets & Product Engineering',
+          unit: 'TB',
+          series: [{ key: 'tb', label: 'Storage used', tone: 'primary' }],
+          points: [18.58, 18.6, 18.63, 18.66, 18.69, 18.7, 18.72, 18.75, 18.78, 18.81, 18.84, 18.86, 18.88, 18.9].map((tb, i) => ({
+            label: shortDateAgo(13 - i),
+            values: { tb },
+          })),
+        },
       ],
     },
 
@@ -733,6 +641,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Accounts at 90% of quota or more',
+          listKey: 'drives-near-quota',
           value: '2',
           status: 'wn',
           statusText: '0 at limit',
@@ -740,6 +649,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Inactive accounts, 90 days',
+          listKey: 'drives-inactive',
           value: '68',
           status: 'in',
           statusText: 'Reclaim',
@@ -753,16 +663,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           hint: 'Across 1,290 accounts',
         },
       ],
-      tables: [
-        {
-          title: 'Accounts nearest quota',
-          columns: ['Owner', 'Usage', 'Used'],
-          rows: [
-            ['grady.archie@contoso.com', '95%', '972.8 GB'],
-            ['lynne.robbins@contoso.com', '91%', '931.8 GB'],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
         {
           id: 'onedrive-storage-activity',
@@ -783,6 +684,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Total teams',
+          listKey: 'teams-all',
           value: '184',
           status: 'in',
           statusText: 'Inventory',
@@ -791,6 +693,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Active teams',
+          listKey: 'teams-active-90',
           value: '138',
           status: 'in',
           statusText: '90 days',
@@ -800,6 +703,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Inactive teams',
+          listKey: 'teams-inactive-90',
           value: '46',
           status: 'in',
           statusText: '90 days',
@@ -809,6 +713,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Teams without an owner',
+          listKey: 'teams-ownerless',
           value: '5',
           status: 'wn',
           statusText: 'Review',
@@ -816,6 +721,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Public teams',
+          listKey: 'teams-public',
           value: '29',
           status: 'in',
           statusText: 'Info',
@@ -823,6 +729,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Teams with guests',
+          listKey: 'teams-guests',
           value: '24',
           status: 'wn',
           statusText: 'Review',
@@ -830,6 +737,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Teams with shared channels',
+          listKey: 'teams-shared',
           value: '8',
           status: 'in',
           statusText: 'Info',
@@ -837,6 +745,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Custom apps awaiting approval',
+          listKey: 'teams-apps-pending',
           value: '2',
           status: 'wn',
           statusText: 'Queue',
@@ -856,48 +765,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Assign owners to ownerless teams and run an Entra access review on guest-enabled teams.',
         },
       ],
-      tables: [
-        {
-          title: 'Teams without an owner',
-          columns: ['Team', 'Visibility', 'Last active'],
-          rows: [
-            ['FY25 Launch Readiness', 'Private', dateAgo(118)],
-            ['Vendor RFP - Logistics', 'Private', dateAgo(94)],
-            ['EMEA Partner Working Group', 'Private', dateAgo(61)],
-            ['Office Move 2025', 'Public', dateAgo(142)],
-            ['Legacy Support Escalations', 'Private', dateAgo(37)],
-          ],
-        },
-        {
-          title: 'Teams with guests',
-          columns: ['Team', 'Guests', 'Active users'],
-          rows: [
-            ['Fabrikam Joint Engineering', '14', '32'],
-            ['Agency Brand Studio', '9', '18'],
-            ['External Audit 2026', '7', '12'],
-            ['Northwind Supply Chain', '6', '21'],
-            ['Advisory Board', '5', '11'],
-            ['Customer Beta Program', '5', '28'],
-          ],
-        },
-      ],
-      charts: [
-        {
-          id: 'teams-health-ratios',
-          kind: 'metrics',
-          title: 'Teams lifecycle & governance ratios',
-          subtitle: 'Share of 184 total Microsoft Teams workspaces',
-          items: [
-            { label: 'Active in last 90 days', value: '138', share: '75.0%', tone: 'success' },
-            { label: 'Active in last 30 days', value: '119', share: '64.7%', tone: 'primary' },
-            { label: 'Inactive 90+ days', value: '46', share: '25.0%', tone: 'warning' },
-            { label: 'Public visibility', value: '29', share: '15.8%', tone: 'info' },
-            { label: 'External guest members', value: '24', share: '13.0%', tone: 'warning' },
-            { label: 'Shared channels enabled', value: '8', share: '4.3%', tone: 'teal' },
-            { label: 'Ownerless teams', value: '5', share: '2.7%', tone: 'danger' },
-          ],
-        },
-      ],
+      tables: [],
     },
 
     {
@@ -906,6 +774,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Non-compliant devices',
+          listKey: 'devices-noncompliant',
           value: '19',
           status: 'wn',
           statusText: 'Review',
@@ -913,10 +782,11 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Platforms with non-compliance',
+          listKey: 'devices-by-platform',
           value: '3',
           status: 'wn',
           statusText: 'Breakdown',
-          hint: 'Help desk: ask which device OS—match Platform column',
+          hint: 'Help desk: ask which device OS, then check the compliance by OS chart',
         },
         {
           label: 'Apple push certificate expires in',
@@ -958,29 +828,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Remediate non-compliant Windows endpoints and retire inactive devices.',
         },
       ],
-      tables: [
-        {
-          title: 'Non-compliant devices (sample)',
-          columns: ['Device', 'OS'],
-          rows: [
-            ['CONTOSO-LT-0412', 'Windows'],
-            ['CONTOSO-LT-0887', 'Windows'],
-            ['CONTOSO-LT-1024', 'Windows'],
-            ['CONTOSO-MBP-019', 'macOS'],
-            ['CONTOSO-MBP-064', 'macOS'],
-            ['CONTOSO-IPAD-011', 'iOS'],
-          ],
-        },
-        {
-          title: 'Non-compliance by platform',
-          columns: ['Platform', 'Devices'],
-          rows: [
-            ['Windows', '12'],
-            ['macOS', '5'],
-            ['iOS', '2'],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
         {
           id: 'intune-compliance-trend',
@@ -1033,6 +881,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Open DLP alerts',
+          listKey: 'dlp-alerts-open',
           value: '4',
           status: 'wn',
           statusText: 'Review',
@@ -1040,6 +889,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'DLP alerts open over 3 days',
+          listKey: 'dlp-alerts-stale',
           value: '1',
           status: 'wn',
           statusText: 'Backlog',
@@ -1047,6 +897,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Open eDiscovery cases',
+          listKey: 'cases-open',
           value: '3',
           status: 'in',
           statusText: 'Info',
@@ -1054,6 +905,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'eDiscovery cases open over a year',
+          listKey: 'cases-old',
           value: '0',
           status: 'ok',
           statusText: 'Healthy',
@@ -1084,27 +936,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           action: 'Check the listed application permissions, tenant consent, scope and licensing.',
         },
       ],
-      tables: [
-        {
-          title: 'Open DLP alerts',
-          columns: ['Alert', 'Severity', 'Created'],
-          rows: [
-            ['External SharePoint link containing Credit Card Numbers', 'medium', dateAgo(5)],
-            ['Outbound email matched Financial Forecasting sensitivity label', 'medium', dateAgo(1)],
-            ['Bulk download of Confidential HR files to unmanaged endpoint', 'low', dateAgo(1)],
-            ['Teams chat message matched Tax ID pattern', 'low', dateAgo(0)],
-          ],
-        },
-        {
-          title: 'Active eDiscovery cases',
-          columns: ['Case', 'Status', 'Created'],
-          rows: [
-            ['2026-Q1 Vendor Contract Dispute', 'active', dateAgo(45)],
-            ['IP Protection Review - Project Orion', 'active', dateAgo(92)],
-            ['Regulatory Compliance Export', 'active', dateAgo(18)],
-          ],
-        },
-      ],
+      tables: [],
       charts: [
         {
           id: 'purview-dlp-severity',
@@ -1142,6 +974,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'SKUs nearly out of seats',
+          listKey: 'skus-low',
           value: '2',
           status: 'wn',
           statusText: 'Low',
@@ -1149,6 +982,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Over-assigned SKUs',
+          listKey: 'skus-over',
           value: '0',
           status: 'ok',
           statusText: 'Healthy',
@@ -1168,9 +1002,9 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           columns: ['SKU', 'Assigned', 'Available'],
           rows: [
             ['SPE_E5', '688 of 700', '12'],
-            ['SPE_E3', '542 of 600', '58'],
+            ['SPE_E3', '545 of 600', '55'],
             ['M365_COPILOT', '246 of 250', '4'],
-            ['DEFENDER_ENDPOINT_P2', '192 of 200', '8'],
+            ['DEFENDER_ENDPOINT_P2', '189 of 200', '11'],
             ['TEAMS_ROOMS_PRO', '38 of 40', '2'],
             ['VISIO_PLAN2', '54 of 70', '16'],
             ['PROJECTPREMIUM', '36 of 50', '14'],
@@ -1186,6 +1020,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
       kpis: [
         {
           label: 'Active incidents',
+          listKey: 'health-incidents',
           value: '1',
           status: 'cr',
           statusText: 'Action needed',
@@ -1193,13 +1028,15 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Workloads with open issues',
-          value: '2',
+          listKey: 'health-workloads',
+          value: '3',
           status: 'wn',
           statusText: 'Cross-check Overview',
           hint: 'Maps to hub service cards when Microsoft names match',
         },
         {
           label: 'Active advisories',
+          listKey: 'health-advisories',
           value: '2',
           status: 'wn',
           statusText: 'Review',
@@ -1207,6 +1044,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         },
         {
           label: 'Message center changes needing action',
+          listKey: 'health-changes',
           value: '3',
           status: 'wn',
           statusText: 'Plan',
@@ -1349,6 +1187,7 @@ const demoCorrelatedInsights: CorrelatedInsight[] = [
     title: 'Active Exchange Online incident may affect mail delivery and Defender lookup timing',
     detail: 'EX948210 reports up to 25-minute inbound delivery delays while 7 mailboxes are also near quota. Check Health before escalating mail delay tickets.',
     services: ['health', 'exchange'],
+    path: '/health?issue=EX948210',
   },
   {
     id: 'corr-entra-intune',
@@ -1356,6 +1195,7 @@ const demoCorrelatedInsights: CorrelatedInsight[] = [
     title: 'Conditional Access sign-in blocks correlate with non-compliant Windows endpoints',
     detail: '19 of 29 Entra Conditional Access blocks (I02) originated from Intune non-compliant Windows devices missing recent updates (I07).',
     services: ['entra', 'intune'],
+    path: '/insights',
   },
 ];
 
@@ -1609,5 +1449,15 @@ export const mockClient: DashboardClient = {
       return { state: 'matched', observedAt, defenderAction: 'Junked' };
     }
     return { state: 'matched', observedAt, defenderAction: 'Delivered' };
+  },
+
+  async getDetailList(key: DetailListKey, query: { page: number; search: string }): Promise<DetailListPage> {
+    await sleep(200);
+    return demoList(key, query, lastCollectedAt);
+  },
+
+  async getDetailItem(key: DetailListKey, ref: string): Promise<EntityDetail> {
+    await sleep(300);
+    return demoItem(key, ref, lastCollectedAt);
   },
 };

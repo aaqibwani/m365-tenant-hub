@@ -1,5 +1,7 @@
 import type { ServiceKey, ServiceSnapshot } from '@hub/shared';
+import { cfg } from '../config';
 import { graphFor } from '../graph';
+import type { StoredList } from '../details';
 import { collectPosture, collectionGraph } from '../posture/run';
 import type { Collector } from './kit';
 import { purview } from './purview';
@@ -13,14 +15,19 @@ export const collectors: Partial<Record<ServiceKey, Collector>> = {
 };
 
 // Runs one collector and never throws. Failures are logged in full and shown to users in short form.
-export async function collect(tid: string, service: ServiceKey): Promise<ServiceSnapshot> {
+// Lists are returned apart from the snapshot, which is kept for months and sent with every overview.
+export async function collect(tid: string, service: ServiceKey): Promise<{ snapshot: ServiceSnapshot; lists: StoredList[] }> {
   const snap: ServiceSnapshot = { service, collectedAt: new Date().toISOString(), kpis: [], tables: [] };
+  let lists: StoredList[] = [];
   const run = collectors[service];
-  if (!run) return { ...snap, notImplemented: true };
+  if (!run) return { snapshot: { ...snap, notImplemented: true }, lists };
   const diagnostic = process.env.GRAPH_TRACE === 'true' && ['entra', 'intune', 'purview'].includes(service);
   const graph = collectionGraph(graphFor(tid, diagnostic ? (t) => console.info(`[graph-collector] ${service}`, t) : undefined));
   try {
-    Object.assign(snap, await run(graph, tid));
+    const { lists: collected = [], ...result } = await run(graph, tid);
+    Object.assign(snap, result);
+    // Without the secret a list cannot be opened, so its personal data is not stored.
+    if (cfg.DETAIL_REF_SECRET) lists = collected;
   } catch (e) {
     console.error(`collector ${service} failed for ${tid}:`, e);
     const status = /Graph (\d{3})/.exec((e as Error).message)?.[1];
@@ -28,5 +35,5 @@ export async function collect(tid: string, service: ServiceKey): Promise<Service
   }
   const posture = await collectPosture(graph, tid, service);
   if (posture.length) snap.posture = posture;
-  return snap;
+  return { snapshot: snap, lists };
 }

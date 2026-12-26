@@ -19,6 +19,9 @@ vi.mock('../src/store', () => ({
 
 import { collectAndStore, cycle, inflight, refreshWait } from '../src/scheduler';
 
+const snapshot = { service: 'exchange', collectedAt: '2026-01-01T00:00:00Z', kpis: [], tables: [] };
+const lists = [{ source: 'users-without-mfa', totals: { all: 0 }, notes: [], items: [] }];
+
 beforeEach(() => {
   vi.clearAllMocks();
   inflight.clear();
@@ -36,7 +39,7 @@ describe('collectAndStore', () => {
   it('deduplicates concurrent collections for the same tenant and service', async () => {
     let resolve!: () => void;
     mocks.collect.mockImplementation(() => new Promise((r) => {
-      resolve = () => r({ service: 'exchange', collectedAt: '2026-01-01T00:00:00Z', kpis: [], tables: [] });
+      resolve = () => r({ snapshot, lists });
     }));
     const first = collectAndStore('t1', 'exchange');
     const second = collectAndStore('t1', 'exchange');
@@ -45,6 +48,7 @@ describe('collectAndStore', () => {
     resolve();
     await Promise.all([first, second]);
     expect(mocks.saveSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.saveSnapshot).toHaveBeenCalledWith('t1', snapshot, lists);
     expect(inflight.has('t1:exchange')).toBe(false);
   });
 });
@@ -55,7 +59,7 @@ describe('cycle', () => {
       .mockResolvedValueOnce({ rows: [{ ok: true }] })
       .mockRejectedValueOnce(new Error('connection dropped'));
     mocks.activeTenants.mockResolvedValueOnce(['tenant-bad', 'tenant-good']);
-    mocks.collect.mockResolvedValue({ service: 'exchange', collectedAt: '2026-01-01T00:00:00Z', kpis: [], tables: [] });
+    mocks.collect.mockResolvedValue({ snapshot, lists: [] });
     mocks.prune.mockRejectedValueOnce(new Error('prune boom')).mockResolvedValueOnce(undefined);
 
     await cycle();

@@ -34,43 +34,31 @@ function snapshotState(snapshot: ServiceSnapshot) {
   return { waiting, failed, planned, unavailable, status, statusLabel };
 }
 
-function severityRank(snapshot: ServiceSnapshot): number {
-  const { unavailable, failed, waiting, planned, status } = snapshotState(snapshot);
-  if (!unavailable) {
-    if (status === 'cr') return 0;
-    if (status === 'wn') return 10;
-    if (status === 'ok') return 20;
-    return 30;
-  }
-  if (failed) return 5;
-  if (waiting) return 40;
-  if (planned) return 50;
-  return 45;
+const SERVICE_ORDER: readonly string[] = [
+  'entra',
+  'exchange',
+  'sharepoint',
+  'teams',
+  'defender',
+  'onedrive',
+  'intune',
+  'purview',
+  'licensing',
+  'health',
+];
+
+function serviceOrderIndex(key: string): number {
+  const index = SERVICE_ORDER.indexOf(key);
+  return index === -1 ? SERVICE_ORDER.length : index;
 }
 
 function compareSnapshots(a: ServiceSnapshot, b: ServiceSnapshot) {
-  const byRank = severityRank(a) - severityRank(b);
-  if (byRank !== 0) return byRank;
+  const byOrder = serviceOrderIndex(a.service) - serviceOrderIndex(b.service);
+  if (byOrder !== 0) return byOrder;
   return label(a.service).localeCompare(label(b.service));
 }
 
 const EMPTY_SNAPS: ServiceSnapshot[] = [];
-
-function issueSummary(snapshot: ServiceSnapshot) {
-  const indicators = [...snapshot.kpis, ...(snapshot.posture ?? [])];
-  const critical = indicators.filter((kpi) => kpi.status === 'cr').length;
-  const warning = indicators.filter((kpi) => kpi.status === 'wn').length;
-  if (critical > 0 && warning > 0) {
-    return `${critical} critical, ${warning} to review`;
-  }
-  if (critical > 0) {
-    return `${critical} critical finding${critical === 1 ? '' : 's'}`;
-  }
-  if (warning > 0) {
-    return `${warning} finding${warning === 1 ? '' : 's'} to review`;
-  }
-  return null;
-}
 
 export default function Overview() {
   const qc = useQueryClient();
@@ -160,15 +148,25 @@ export default function Overview() {
 
       {!q.error && insights.length > 0 && (
         <section className="insight-stack" aria-label="Correlated insights">
-          {insights.map((insight) => (
-            <article key={insight.id} className={`card insight-banner ${KPI_TONE[insight.severity]}`}>
-              <div className="insight-banner-head">
-                <StatusChip s={insight.severity} />
-                <strong>{insight.title}</strong>
-              </div>
-              <p>{insight.detail}</p>
-            </article>
-          ))}
+          {insights.map((insight) => {
+            const target =
+              insight.path ??
+              (insight.services.length === 1 ? `/${insight.services[0]}` : '/insights');
+            return (
+              <Link
+                key={insight.id}
+                to={target}
+                className={`card insight-banner insight-banner-link ${KPI_TONE[insight.severity]}`}
+                title={insight.detail}
+              >
+                <div className="insight-banner-head">
+                  <StatusChip s={insight.severity} />
+                  <strong>{insight.title}</strong>
+                </div>
+                <ArrowRight size={15} className="insight-banner-arrow" aria-hidden="true" />
+              </Link>
+            );
+          })}
         </section>
       )}
 
@@ -314,7 +312,6 @@ function selectOverviewKpis(kpis: Kpi[]): Kpi[] {
 
 function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
   const { unavailable, status, statusLabel, waiting, failed } = snapshotState(snapshot);
-  const issues = !unavailable ? issueSummary(snapshot) : null;
   const displayKpis: (Kpi | null)[] = unavailable
     ? [null, null, null]
     : [...selectOverviewKpis(snapshot.kpis), null, null, null].slice(0, 3);
@@ -326,7 +323,7 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
     >
       <div className="job-card-header">
         <Link className="job-card-identity" to={servicePath}>
-          <ServiceLogo service={snapshot.service} size={34} />
+          <ServiceLogo service={snapshot.service} size={30} />
           <div className="job-card-identity-text">
             <h3 className="job-card-title">{label(snapshot.service)}</h3>
           </div>
@@ -336,21 +333,15 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
         </div>
       </div>
 
-      {(issues || unavailable) && (
+      {unavailable && (
         <div className="job-card-body">
-          {issues && (
-            <p className="job-card-issues">{issues}</p>
-          )}
-
-          {unavailable && (
-            <p className="job-card-message">
-              {waiting
-                ? 'Collecting data from Microsoft 365…'
-                : failed
-                  ? 'Collection failed. Open the service for details.'
-                  : 'A collector is not available yet.'}
-            </p>
-          )}
+          <p className="job-card-message">
+            {waiting
+              ? 'Collecting data from Microsoft 365…'
+              : failed
+                ? 'Collection failed. Open the service for details.'
+                : 'A collector is not available yet.'}
+          </p>
         </div>
       )}
 
@@ -360,13 +351,16 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
           if (!kpi) {
             return (
               <div className="job-metric job-metric-static" key={key} aria-hidden>
-                <span className="job-metric-label job-metric-placeholder">—</span>
                 <strong className="job-metric-value job-metric-placeholder">—</strong>
+                <span className="job-metric-label job-metric-placeholder">—</span>
               </div>
             );
           }
 
           const metricLabel = kpi.activityCounts ? `${kpi.label} (90d)` : kpi.label;
+          const tone = KPI_TONE[kpi.status];
+          const isCompactValue = kpi.value.trim().length >= 5;
+
           return (
             <Link
               className="job-metric job-metric-link"
@@ -375,8 +369,12 @@ function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
               aria-label={`${label(snapshot.service)}: ${metricLabel}, ${kpi.value}. ${kpi.hint}`}
               title={`${metricLabel}: ${kpi.hint}`}
             >
+              <strong
+                className={`job-metric-value ${tone}${isCompactValue ? ' job-metric-value--compact' : ''}`}
+              >
+                {kpi.value}
+              </strong>
               <span className="job-metric-label">{metricLabel}</span>
-              <strong className={`job-metric-value ${KPI_TONE[kpi.status]}`}>{kpi.value}</strong>
             </Link>
           );
         })}

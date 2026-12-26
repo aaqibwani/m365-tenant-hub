@@ -44,6 +44,9 @@ describe('default Graph insights collection', () => {
     expect(calls[0]).not.toContain('$top=500');
     expect(result.findings?.[0].evidence).toMatchObject({ id: 'I02', state: 'unavailable' });
     expect(result.kpis.some(k => k.label === 'Sign-in failures, 24h')).toBe(false);
+    expect(kpiOf(result, 'Users without MFA')).toMatchObject({ value: 'n/a' });
+    expect(kpiOf(result, 'Users without MFA')).not.toHaveProperty('listKey');
+    expect(result.lists).toEqual([]);
     const sites = await sharepoint(g, tid);
     expect(sites.findings?.[0].evidence).toMatchObject({ id: 'I06', state: 'unavailable' });
     expect(kpiOf(sites, 'Tenant external sharing').value).toBe('Org only');
@@ -70,7 +73,8 @@ describe('usage collectors', () => {
     expect(out.kpis.filter(k => k.overview).map(k => [k.label, k.value])).toEqual([
       ['Total sites', '3'], ['Active sites', '2'], ['Inactive sites', '1'],
     ]);
-    expect(out.tables[0].rows[0][0]).toBe('https://contoso.sharepoint.com/sites/b');
+    expect(out.tables).toEqual([]);
+    expect(out.lists?.find((l) => l.source === 'site-storage')?.items.map((i) => i.title)).toEqual(['b', 'a']);
   });
 
   it('returns only report KPIs for baseline Exchange', async () => {
@@ -98,7 +102,7 @@ describe('tenant collectors', () => {
     });
     const out = await defender(g, 't');
     expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
-    expect(out.tables[1].rows).toEqual([['Mail', 'high', 'microsoftDefenderForOffice365']]);
+    expect(out.tables).toEqual([]);
   });
 
   it('counts SKUs that are nearly out of seats and ignores unlimited plans', async () => {
@@ -120,7 +124,9 @@ describe('tenant collectors', () => {
     });
     const out = await entra(g, 't');
     expect(kpiOf(out, 'High-risk users').value).toBe('n/a');
-    expect(out.kpis.find((k) => k.label === 'Users without MFA')).toMatchObject({ value: '2', statusText: '1 admins' });
+    expect(out.kpis.find((k) => k.label === 'Users without MFA')).toMatchObject({ value: '2', statusText: '1 admins', listKey: 'users-without-mfa' });
+    expect(out.lists?.map((l) => [l.source, l.totals])).toEqual([['users-without-mfa', { all: 2 }], ['credentials', { all: 1 }]]);
+    expect(out.lists?.[0].items.map((i) => i.cells)).toEqual([['Yes'], ['No']]);
     expect(kpiOf(out, 'App credentials expiring in 30 days').value).toBe('1');
   });
 });

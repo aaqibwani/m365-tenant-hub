@@ -4,6 +4,7 @@ import { jwtVerify, SignJWT } from 'jose';
 import { SERVICES, type OverviewPayload, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
 import { authenticate, canTrace, type User } from './auth';
 import { cfg } from './config';
+import { detailRoutes } from './detailRoutes';
 import { graphFor } from './graph';
 import { deliveryInput, lookupDelivery } from './insights/delivery';
 import { present } from './insights/evidence';
@@ -226,6 +227,8 @@ app.get<{ Params: { key: string } }>('/api/services/:key', async (req, reply) =>
   if (!snap) void collectAndStore(tid, key);
   return { ...view(tid, key, snap), deliveryLookup: key === 'defender' && canTrace(req.user) };
 });
+
+await app.register(detailRoutes);
 
 app.post('/api/refresh', async (req, reply) => {
   const wait = refreshWait(`${req.user.tid}:all`);

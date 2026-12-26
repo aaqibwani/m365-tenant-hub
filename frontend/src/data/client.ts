@@ -1,11 +1,15 @@
-import type {
-  AuditHours,
-  AuditLogsPayload,
-  DeliveryInput,
-  DeliveryResult,
-  OverviewPayload,
-  ServiceKey,
-  ServiceSnapshot,
+import {
+  detailList,
+  type AuditHours,
+  type AuditLogsPayload,
+  type DeliveryInput,
+  type DeliveryResult,
+  type DetailListKey,
+  type DetailListPage,
+  type EntityDetail,
+  type OverviewPayload,
+  type ServiceKey,
+  type ServiceSnapshot,
 } from '@hub/shared';
 import { api } from '../api';
 
@@ -17,6 +21,8 @@ export interface DashboardClient {
   refreshService(key: ServiceKey): Promise<void>;
   getAuditLogs(hours: AuditHours, refresh?: boolean): Promise<AuditLogsPayload>;
   lookupDelivery(input: DeliveryInput): Promise<DeliveryResult>;
+  getDetailList(key: DetailListKey, query: { page: number; search: string }): Promise<DetailListPage>;
+  getDetailItem(key: DetailListKey, ref: string): Promise<EntityDetail>;
 }
 
 const DEMO_STORAGE_KEY = 'm365-hub-demo-mode';
@@ -83,6 +89,12 @@ const liveClient: DashboardClient = {
     api<AuditLogsPayload>(`/audit-logs?hours=${hours}${refresh ? '&refresh=true' : ''}`),
 
   lookupDelivery: (input) => api<DeliveryResult>('/delivery', 'POST', input),
+
+  getDetailList: (key, query) =>
+    api<DetailListPage>(`/services/${detailList(key).service}/lists/${key}`, 'POST', query),
+
+  getDetailItem: (key, ref) =>
+    api<EntityDetail>(`/services/${detailList(key).service}/lists/${key}/item`, 'POST', { ref }),
 };
 
 let demoClientPromise: Promise<DashboardClient> | undefined;
@@ -110,6 +122,10 @@ export const dashboardClient: DashboardClient = {
   getAuditLogs: async (hours, refresh) => (await getClient()).getAuditLogs(hours, refresh),
 
   lookupDelivery: async (input) => (await getClient()).lookupDelivery(input),
+
+  getDetailList: async (key, query) => (await getClient()).getDetailList(key, query),
+
+  getDetailItem: async (key, ref) => (await getClient()).getDetailItem(key, ref),
 };
 
 // This endpoint always uses the authenticated backend.

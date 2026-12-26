@@ -164,6 +164,28 @@ export async function graphPages<T>(path: string, load: (path: string) => Promis
   }
 }
 
+/**
+ * Reads pages until `max` rows and says whether more remained. Only for samples and lists that
+ * label themselves as partial; counts and checks that need every row must use graphPages.
+ */
+export async function graphSample<T>(
+  path: string, load: (path: string) => Promise<unknown>, max: number,
+): Promise<{ rows: T[]; truncated: boolean }> {
+  let read = 0;
+  let more = false;
+  // Hiding the next link once enough rows are read ends the paging without an error.
+  const rows = await graphPages<T>(path, async (next) => {
+    const page = await load(next) as { value?: T[]; '@odata.nextLink'?: unknown } | null;
+    if (!Array.isArray(page?.value)) return page;
+    read += page.value.length;
+    const { '@odata.nextLink': link, ...last } = page;
+    if (read < max || link === undefined || link === null) return page;
+    more = true;
+    return last;
+  });
+  return { rows: rows.slice(0, max), truncated: more || rows.length > max };
+}
+
 export function graphFor(tid: string, trace?: (t: Trace) => void) {
   const safePath = (path: string) => path.split('?')[0];
 
@@ -241,6 +263,11 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
     async list<T = any>(path: string, maxPages = 200) {
       const out = await graphPages<T>(path, call, maxPages);
       trace?.({ path: safePath(path), count: out.length, keys: out[0] ? Object.keys(out[0] as object) : [] });
+      return out;
+    },
+    async sample<T = any>(path: string, max: number) {
+      const out = await graphSample<T>(path, call, max);
+      trace?.({ path: safePath(path), count: out.rows.length, keys: out.rows[0] ? Object.keys(out.rows[0] as object) : [] });
       return out;
     },
     async hunt<T>(query: string): Promise<T[]> {

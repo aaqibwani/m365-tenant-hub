@@ -70,6 +70,17 @@ describe('I14 primary mailbox forecast', () => {
     expect(out.tables[0].rows).toHaveLength(8);
     expect(out.tables[0].rows[0][4]).toContain('Reached');
     expect(out.kpis[0].value).toBe('6');
+  });
+
+  it('lists every counted mailbox but keeps eight in the snapshot', async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({ ...mailbox(0), userPrincipalName: `u${i}@example.com`, storageUsedInBytes: 200 }));
+    const onList = vi.fn();
+    const out = await capacity('t', 'exchange', rows, time(0), onList);
+    expect(out.kpis[0]).toMatchObject({ value: '60', listKey: 'mailboxes-to-review' });
+    expect(onList.mock.calls[0][0]).toHaveLength(60);
+    expect(onList.mock.calls[0][0][0]).toMatchObject({ used: '200 B', end: '200 B · Reached' });
+    expect(out.tables[0].rows).toHaveLength(8);
+    expect(new Set(JSON.stringify(out).match(/u\d+@example/g)).size).toBe(8);
     expect(out.evidence.status).toBe('cr');
   });
 

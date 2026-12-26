@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ACTIVITY_WINDOWS, SERVICES, type ActivityDays, type Kpi, type ServiceKey } from '@hub/shared';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ACTIVITY_WINDOWS, SERVICES, isDetailListKey, isHealthListKey, listKeyDays, listKeyForDays,
+  type ActivityDays, type Kpi, type ServiceKey, type ServiceSnapshot,
+} from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -7,16 +10,107 @@ import { dashboardClient, getConsentInfo } from '../data/client';
 import { safeConsentUrl } from '../msal';
 import { ChartSection } from '../components/Charts';
 import { DeliveryLookup } from '../components/DeliveryLookup';
+import { listButton, useDrawerRoute } from '../components/DetailDrawer';
+import { DetailPanel } from '../components/DetailPanel';
+import { FindingPanel, findingLists } from '../components/FindingPanel';
 import { GraphEvidence } from '../components/GraphEvidence';
 import { HealthBoard } from '../components/HealthBoard';
 import { serviceStatus } from '../components/Posture';
 import {
-  Header, KpiCard, DataTable, StatePanel, StatusChip,
+  Header, KpiCard, DataTable, StatePanel, StatusChip, kpiAnchorId, type KpiPie, type OpenList,
 } from '../components';
 
-function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
-  const [days, setDays] = useState<ActivityDays>(90);
+const PANEL_PARAMS = ['panel', 'item'];
+
+function parseNumber(value: string | number | undefined): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  const cleaned = String(value ?? '').trim().replace(/,/g, '');
+  if (!cleaned || !/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function metricWindowValue(metric: Kpi | undefined, days: ActivityDays): number | null {
+  if (!metric) return null;
+  const fromWindow = metric.activityCounts?.[days];
+  if (typeof fromWindow === 'number' && Number.isFinite(fromWindow) && fromWindow >= 0) {
+    return fromWindow;
+  }
+  return parseNumber(metric.value);
+}
+
+const ACTIVITY_PIE_SPEC = new Map<string, { activeLabel: string; inactiveLabel: string }>([
+  ['Total teams', { activeLabel: 'Active teams', inactiveLabel: 'Inactive teams' }],
+  ['Total sites', { activeLabel: 'Active sites', inactiveLabel: 'Inactive sites' }],
+]);
+
+function buildActivityBreakdownPie(
+  metrics: Kpi[],
+  days: ActivityDays,
+  totalLabel: string,
+  openFor: (metric: Kpi) => OpenList | undefined,
+): KpiPie | undefined {
+  const spec = ACTIVITY_PIE_SPEC.get(totalLabel);
+  if (!spec) return undefined;
+  const activeMetric = metrics.find((m) => m.label === spec.activeLabel);
+  const inactiveMetric = metrics.find((m) => m.label === spec.inactiveLabel);
+  const active = metricWindowValue(activeMetric, days);
+  const inactive = metricWindowValue(inactiveMetric, days);
+  if (active === null || inactive === null || active + inactive <= 0) {
+    return undefined;
+  }
+  return {
+    segments: [
+      { label: 'Active', ariaLabel: spec.activeLabel, value: active, tone: 'primary', open: activeMetric && openFor(activeMetric) },
+      { label: 'Inactive', ariaLabel: spec.inactiveLabel, value: inactive, tone: 'warning', open: inactiveMetric && openFor(inactiveMetric) },
+    ],
+  };
+}
+
+/** Active/Inactive cards fold into the Total card's pie, so their anchors fall back to that card. */
+function findKpiCard(anchorId: string): HTMLElement | null {
+  const card = document.getElementById(anchorId);
+  if (card) return card;
+  for (const [totalLabel, spec] of ACTIVITY_PIE_SPEC) {
+    if (anchorId === kpiAnchorId(spec.activeLabel) || anchorId === kpiAnchorId(spec.inactiveLabel)) {
+      return document.getElementById(kpiAnchorId(totalLabel));
+    }
+  }
+  return null;
+}
+
+function ServiceMetrics({ snapshot, openKey, onOpenList }: {
+  snapshot: ServiceSnapshot; openKey: string | null; onOpenList: (key: string) => void;
+}) {
+  const metrics = snapshot.kpis;
+  // A link to a list for another window also selects that window behind the panel.
+  const [days, setDays] = useState<ActivityDays>(() => listKeyDays(openKey) ?? 90);
   const hasActivity = metrics.some((k) => k.activityCounts);
+  const findings = findingLists(snapshot);
+
+  const openFor = (k: Kpi): OpenList | undefined => {
+    if (!((metricWindowValue(k, days) ?? 0) > 0)) return undefined;
+    const key = k.listKey ? (k.activityCounts ? listKeyForDays(k.listKey, days) : k.listKey) : findings.get(k.label)?.key;
+    if (!key || !(isDetailListKey(key) || isHealthListKey(key) || findings.has(k.label))) return undefined;
+    return { key, run: () => onOpenList(key) };
+  };
+
+  const piesByLabel = new Map<string, KpiPie>();
+  const hiddenLabels = new Set<string>();
+  for (const [totalLabel, spec] of ACTIVITY_PIE_SPEC) {
+    if (!metrics.some((k) => k.label === totalLabel)) continue;
+    const pie = buildActivityBreakdownPie(metrics, days, totalLabel, openFor);
+    if (pie) {
+      piesByLabel.set(totalLabel, pie);
+      hiddenLabels.add(spec.activeLabel);
+      hiddenLabels.add(spec.inactiveLabel);
+    }
+  }
+  const visibleMetrics = hiddenLabels.size
+    ? metrics.filter((k) => !hiddenLabels.has(k.label))
+    : metrics;
 
   return (
     <section className="section-block" aria-label="Service indicators">
@@ -38,9 +132,9 @@ function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
         </div>
       )}
 
-      {metrics.length ? (
+      {visibleMetrics.length ? (
         <div className="kpi-grid" aria-live="polite">
-          {metrics.map((k) => (
+          {visibleMetrics.map((k) => (
             <KpiCard
               key={k.label}
               k={
@@ -48,6 +142,8 @@ function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
                   ? { ...k, value: String(k.activityCounts[days]), statusText: `${days} days` }
                   : k
               }
+              pie={piesByLabel.get(k.label)}
+              open={openFor(k)}
             />
           ))}
         </div>
@@ -61,6 +157,7 @@ function ServiceMetrics({ metrics }: { metrics: Kpi[] }) {
     </section>
   );
 }
+
 
 export default function ServicePage() {
   const { key = '' } = useParams();
@@ -94,11 +191,23 @@ export default function ServicePage() {
     resetRefresh();
   }, [key, resetRefresh]);
 
+  const drawer = useDrawerRoute(PANEL_PARAMS);
+  const panel = drawer.params.get('panel');
+  const panelOpen = panel !== null;
+
+  // Once per link: refreshed data must not move the page again, and an open panel keeps it still.
+  const scrolledFor = useRef('');
   useEffect(() => {
-    if (!hash.startsWith('#kpi-') || q.isLoading || !q.data) return;
-    const target = document.getElementById(hash.slice(1));
-    target?.scrollIntoView({ block: 'start' });
-  }, [hash, q.isLoading, q.data]);
+    if (q.isLoading || !q.data) return;
+    const target = `${key}${hash}`;
+    if (scrolledFor.current === target) return;
+    if (hash.startsWith('#kpi-') && !panelOpen) {
+      const card = findKpiCard(hash.slice(1));
+      if (!card) return;
+      card.scrollIntoView({ block: 'start' });
+    }
+    scrolledFor.current = target;
+  }, [key, hash, panelOpen, q.isLoading, q.data]);
 
   if (!svc) {
     return (
@@ -113,6 +222,15 @@ export default function ServicePage() {
 
   const snapshot = q.data;
   const waiting = !!snapshot?.pending && !snapshot.kpis.length;
+  const pageReady =
+    !!snapshot && !snapshot.error && !snapshot.notImplemented && !waiting;
+  const chartCount = snapshot?.charts?.length ?? 0;
+  const findingCount = snapshot?.findings?.length ?? 0;
+  const tableCount = snapshot?.tables?.length ?? 0;
+  const chartGraphSplit = pageReady && chartCount === 1 && findingCount > 0;
+  const chartTableSplit = pageReady && chartCount === 1 && findingCount === 0 && tableCount === 1;
+  const graphTableSplit = pageReady && findingCount > 0 && tableCount === 1 && !chartGraphSplit;
+  const graphEvidenceInSplit = chartGraphSplit || graphTableSplit;
   const consentUrl = safeConsentUrl(me.data?.consentUrl);
   const status = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
@@ -199,21 +317,41 @@ export default function ServicePage() {
 
       {waiting && <StatePanel state="loading" />}
 
-      {!q.error && snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && (
+      {!q.error && pageReady && (
         <>
-          <ServiceMetrics key={svc.key} metrics={snapshot.kpis} />
-          <ChartSection charts={snapshot.charts} />
+          <ServiceMetrics key={svc.key} snapshot={snapshot} openKey={panel} onOpenList={(listKey) => drawer.open('panel', listKey)} />
+          {chartGraphSplit ? (
+            <div className="service-insights-split" aria-label="Visual and graph insights">
+              <ChartSection charts={snapshot.charts} />
+              <GraphEvidence snapshots={[snapshot]} />
+            </div>
+          ) : chartTableSplit ? (
+            <div className="service-insights-split" aria-label="Visual insights and details">
+              <ChartSection charts={snapshot.charts} />
+              <DataTable t={snapshot.tables[0]} />
+            </div>
+          ) : (
+            <ChartSection charts={snapshot.charts} />
+          )}
         </>
       )}
 
       {!q.error && svc.key === 'defender' && snapshot?.deliveryLookup && <DeliveryLookup />}
-      {!q.error && snapshot && <GraphEvidence snapshots={[snapshot]} />}
-
-      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (
-        <HealthBoard healthItems={snapshot.healthItems} tables={snapshot.tables} />
+      {!q.error && snapshot && graphTableSplit && (
+        <div className="service-insights-split" aria-label="Graph insights and details">
+          <GraphEvidence snapshots={[snapshot]} />
+          <DataTable t={snapshot.tables[0]} />
+        </div>
+      )}
+      {!q.error && snapshot && findingCount > 0 && !graphEvidenceInSplit && (
+        <GraphEvidence snapshots={[snapshot]} />
       )}
 
-      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key !== 'health' && snapshot.tables.length > 0 && (
+      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (
+        <HealthBoard healthItems={snapshot.healthItems} tables={snapshot.tables} collectedAt={snapshot.collectedAt} />
+      )}
+
+      {pageReady && svc.key !== 'health' && tableCount > 0 && !chartTableSplit && !graphTableSplit && (
         <section className="section-block">
           <div className="section-heading">
             <div>
@@ -231,6 +369,22 @@ export default function ServicePage() {
           </div>
         </section>
       )}
+
+      {panel !== null && svc.key !== 'health' && (panel.startsWith('finding-') ? (
+        <FindingPanel snapshot={snapshot} panel={panel} loading={q.isLoading} onClose={drawer.close} returnFocus={() => listButton(panel)} />
+      ) : (
+        <DetailPanel
+          service={svc.key}
+          listKey={panel}
+          itemRef={drawer.params.get('item')}
+          snapshotAt={snapshot?.collectedAt || undefined}
+          pageLoading={q.isLoading}
+          onOpenItem={(ref) => drawer.open('item', ref)}
+          onBack={() => drawer.back('item')}
+          onClose={drawer.close}
+          returnFocus={() => listButton(panel)}
+        />
+      ))}
     </div>
   );
 }

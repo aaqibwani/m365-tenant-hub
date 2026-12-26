@@ -869,6 +869,44 @@ export function MetricGridCard({ chart, wide }: { chart: MetricGridChart; wide?:
   );
 }
 
+function chartIntrinsicallyWide(chart: ServiceChart): boolean {
+  return chart.kind === 'metrics' && chart.items.length >= 5;
+}
+
+function chartPrefersWideQuarter(chart: ServiceChart): boolean {
+  if (chart.kind === 'timeseries' && chart.points.length >= 10) return true;
+  if (chart.kind === 'metrics' && chart.items.length >= 5) return true;
+  return false;
+}
+
+/**
+ * Standard 2-column grid: pair charts 50/50; expand a lone or trailing orphan to full width.
+ * Inside .service-insights-split the grid has one column, so a wide card still fits its half.
+ */
+function wideFlagsForTwoColumn(charts: ServiceChart[]): boolean[] {
+  const flags = charts.map(chartIntrinsicallyWide);
+  let openHalfIndex: number | null = null;
+
+  for (let i = 0; i < charts.length; i++) {
+    if (flags[i]) {
+      if (openHalfIndex !== null) {
+        flags[openHalfIndex] = true;
+        openHalfIndex = null;
+      }
+      continue;
+    }
+    if (openHalfIndex === null) {
+      openHalfIndex = i;
+    } else {
+      openHalfIndex = null;
+    }
+  }
+  if (openHalfIndex !== null) {
+    flags[openHalfIndex] = true;
+  }
+  return flags;
+}
+
 export function ChartSection({ charts }: { charts?: ServiceChart[] }) {
   if (!charts?.length) return null;
 
@@ -877,37 +915,14 @@ export function ChartSection({ charts }: { charts?: ServiceChart[] }) {
   ).length;
   const useQuarterGrid = compactCount >= 2;
 
-  const wideFlags = (() => {
-    if (charts.length === 1) return [true];
-    if (useQuarterGrid) {
-      return charts.map((chart) => {
-        if ((chart.kind === 'timeseries' || chart.kind === 'bars') && chart.compact) return false;
-        if (chart.kind === 'timeseries' && chart.points.length >= 10) return true;
-        if (chart.kind === 'metrics' && chart.items.length >= 5) return true;
-        return false;
-      });
-    }
-
-    // Standard 2-column grid: pair regular charts 50/50 and expand any lone orphan to full width.
-    const flags = charts.map((chart) => chart.kind === 'metrics' && chart.items.length >= 5);
-    let openHalfIndex: number | null = null;
-    for (let i = 0; i < charts.length; i++) {
-      if (flags[i]) {
-        if (openHalfIndex !== null) {
-          flags[openHalfIndex] = true;
-          openHalfIndex = null;
+  const wideFlags = useQuarterGrid
+    ? charts.map((chart) => {
+        if ((chart.kind === 'timeseries' || chart.kind === 'bars') && chart.compact) {
+          return false;
         }
-      } else if (openHalfIndex === null) {
-        openHalfIndex = i;
-      } else {
-        openHalfIndex = null;
-      }
-    }
-    if (openHalfIndex !== null) {
-      flags[openHalfIndex] = true;
-    }
-    return flags;
-  })();
+        return chartPrefersWideQuarter(chart);
+      })
+    : wideFlagsForTwoColumn(charts);
 
   return (
     <section className="section-block" aria-label="Visual insights">

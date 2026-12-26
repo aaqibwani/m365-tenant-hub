@@ -11,6 +11,34 @@ const snap = (partial: Partial<ServiceSnapshot> & Pick<ServiceSnapshot, 'service
   ...partial,
 });
 
+describe('present finding tables', () => {
+  const tid = '11111111-1111-1111-1111-111111111111';
+  const own = { title: 'Collector table', columns: ['A'], rows: [['1']] };
+  const ready = (id: Parameters<typeof unavailable>[0]) => {
+    const f = unavailable(id, 'Review');
+    Object.assign(f.evidence, { state: 'ready', status: 'wn', asOf: new Date().toISOString() });
+    f.tables = [{ title: `${id} table`, columns: ['B'], rows: [['2']] }];
+    return f;
+  };
+
+  it.each([['entra', 'I02'], ['intune', 'I07'], ['exchange', 'I14']] as const)(
+    'keeps %s %s rows on the finding without merging them into the page tables', (service, id) => {
+      const out = present(snap({ service, tables: [own], findings: [ready(id)] }), tid);
+      expect(out.tables).toEqual([own]);
+      expect(out.findings?.[0].tables.map((t) => t.title)).toEqual([`${id} table`]);
+    });
+
+  it('does not merge SharePoint finding tables, which open from their counts', () => {
+    const out = present(snap({ service: 'sharepoint', tables: [own], findings: [ready('I06'), ready('I26')] }), tid);
+    expect(out.tables.map((t) => t.title)).toEqual(['Collector table']);
+    expect(out.findings?.flatMap((f) => f.tables.map((t) => t.title))).toEqual(['I06 table', 'I26 table']);
+  });
+
+  it('leaves the OneDrive collector table unchanged', () => {
+    expect(present(snap({ service: 'onedrive', tables: [own] }), tid).tables).toEqual([own]);
+  });
+});
+
 describe('correlateInsights', () => {
   it('isolates keys and suppresses disabled, incomplete and stale findings even on old snapshots', async () => {
     const tid = '11111111-1111-1111-1111-111111111111';

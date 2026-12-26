@@ -1,12 +1,15 @@
 import type { InsightResult, ServiceChart } from '@hub/shared';
 import { REPORT_MAX_AGE_DAYS } from '../collectors/inventory';
 import { kpi, na } from '../collectors/kit';
+import { opens } from '../details/core';
+import type { CapacityRow } from '../details/storage';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const DAY = 86_400_000;
 const MIN_DATES = 10;
 const WINDOW = 14;
 const REVIEW_DAYS = 30;
+const TABLE_ROWS = 8;
 type Row = Record<string, unknown>;
 type Measurement = { used: number; limit: number | null; warning?: number | null };
 type Daily = Record<string, Measurement>;
@@ -41,7 +44,7 @@ function identity(row: Row, mailbox: boolean) {
 
 function snapshot(tid: string, rows: Row[], at: number, mailbox: boolean) {
   const data: Daily = {};
-  const labels = new Map<string, string>();
+  const labels = new Map<string, { id: string; label: string }>();
   const seen = new Map<string, string>();
   for (const row of rows) {
     const object = identity(row, mailbox);
@@ -63,7 +66,7 @@ function snapshot(tid: string, rows: Row[], at: number, mailbox: boolean) {
     const limit = bytes(mailbox ? row.prohibitSendQuotaInBytes : row.storageAllocatedInBytes) || null;
     data[key] = { used, limit };
     if (mailbox) data[key].warning = bytes(row.issueWarningQuotaInBytes) || null;
-    labels.set(key, object.label);
+    labels.set(key, object);
   }
   return { data, labels };
 }
@@ -107,6 +110,8 @@ function threshold(used: number, target: number | null, rate: number | null, rea
 
 export async function capacity(
   tid: string, service: 'exchange' | 'sharepoint', rows: Row[], now = Date.now(),
+  /** Gets every row that the KPI counts. Snapshots are kept for months, so only the top rows go in the table. */
+  onList?: (rows: CapacityRow[]) => void,
 ): Promise<InsightResult> {
   const mailbox = service === 'exchange';
   const id = mailbox ? 'I14' : 'I06';
@@ -177,7 +182,7 @@ export async function capacity(
   let changed = 0;
   let unknown = 0;
   let projected = 0;
-  const results = Array.from(labels, ([key, name]) => {
+  const results = Array.from(labels, ([key, { id: objectId, label: name }]) => {
     const sample = current[key];
     const { used, limit, warning } = sample;
     const { dates, growth, stable } = trend(history, key, sample);
@@ -196,7 +201,7 @@ export async function capacity(
       name, amount(used), growth === null ? `${dates}/${MIN_DATES} dates` : amount(growth),
       ...(mailbox ? [warn.text] : [percent]), end.text,
     ];
-    return { cells, days: Math.min(warn.days, end.days), end: end.days, growth: growth ?? -Infinity };
+    return { id: objectId, cells, days: Math.min(warn.days, end.days), end: end.days, growth: growth ?? -Infinity };
   });
   results.sort((a, b) => a.days - b.days || a.end - b.end || b.growth - a.growth);
   const review = results.filter(r => r.days <= REVIEW_DAYS).length;
@@ -218,6 +223,13 @@ export async function capacity(
     state === 'incomplete' ? 'Check identifiers and quota values; wait for stable measurements.' :
     state === 'warming' ? 'Collect at least 10 distinct report dates in 14 days.' : 'Continue monitoring daily usage.';
   const coverage = `${labels.size}/${total} usable rows; ${enough} with ≥${MIN_DATES} dates in ${WINDOW} days`;
+  const columns = [mailbox ? 'Mailbox' : 'Site', 'Used', 'Median growth/day',
+    ...(mailbox ? ['Warning · ETA', 'Prohibit send · ETA'] : ['% allocated', 'Reported allocation · ETA'])];
+  // Soonest first, so these are exactly the rows that the KPI counts.
+  if (hasCount) onList?.(results.slice(0, review).map(({ id: rowId, cells }) => ({
+    id: rowId, label: cells[0], used: cells[1], end: cells[4],
+    fields: [...columns.slice(1).map((column, i) => ({ label: column, value: cells[i + 1] })), { label: 'Report date', value: asOf!.slice(0, 10) }],
+  })));
   const charts: ServiceChart[] = [];
   if (!mailbox && history.length >= 2) {
     const pointsSeries = history.map(({ at, data }) => {
@@ -240,13 +252,12 @@ export async function capacity(
   }
   return {
     evidence: { id, title, state, asOf, coverage, confidence: hasCount || projected ? 'medium' : 'unknown', action, detail, status },
-    kpis: [kpi(label, hasCount ? review : 'n/a', status, review ? 'Review' : state, detail)],
+    kpis: [opens(kpi(label, hasCount ? review : 'n/a', status, review ? 'Review' : state, detail), mailbox ? 'mailboxes-to-review' : 'sites-to-review')],
     charts,
     tables: [{
       title: `${title} · estimates from ${asOf!.slice(0, 10)}`,
-      columns: [mailbox ? 'Mailbox' : 'Site', 'Used', 'Median growth/day',
-        ...(mailbox ? ['Warning · ETA', 'Prohibit send · ETA'] : ['% allocated', 'Reported allocation · ETA'])],
-      rows: results.slice(0, 8).map(r => r.cells),
+      columns,
+      rows: results.slice(0, TABLE_ROWS).map(r => r.cells),
     }],
   };
 }

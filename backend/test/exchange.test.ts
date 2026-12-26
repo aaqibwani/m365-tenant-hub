@@ -10,7 +10,7 @@ describe('Graph-only service collection', () => {
     const list = vi.fn().mockResolvedValue([]);
     const spy = vi.spyOn(graph, 'graphFor').mockReturnValue({ report, list } as unknown as graph.Graph);
     try {
-      const out = await collect(tid, 'exchange');
+      const { snapshot: out } = await collect(tid, 'exchange');
       expect(report.mock.calls).toEqual([
         ["/reports/getMailboxUsageDetail(period='D30')?$format=text/csv"],
         ["/reports/getMailboxUsageMailboxCounts(period='D7')"],

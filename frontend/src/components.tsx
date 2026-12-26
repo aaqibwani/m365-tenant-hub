@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   AlertTriangle, CircleSlash, Inbox, LockKeyhole,
   RefreshCw, Search,
@@ -117,23 +117,278 @@ export const KPI_TONE: Record<Status, string> = {
   in: 'tone-info',
 };
 
-export function KpiCard({ k }: { k: Kpi }) {
+export type KpiPieTone = 'primary' | 'muted' | 'warning';
+
+export interface KpiPieSegment {
+  label: string;
+  value: number;
+  tone: KpiPieTone;
+  ariaLabel?: string;
+  open?: OpenList;
+}
+
+/** Opens the list behind a number. `key` marks the button, so focus can return to it. */
+export interface OpenList { key: string; run: () => void }
+
+export interface KpiPie {
+  segments: KpiPieSegment[];
+  ariaLabel?: string;
+}
+
+const KPI_PIE_TONE_VAR: Record<KpiPieTone, string> = {
+  primary: 'var(--chart-primary)',
+  warning: 'var(--chart-warning)',
+  muted: 'var(--chart-muted)',
+};
+
+const KPI_PIE_TEXT_VAR: Record<KpiPieTone, string> = {
+  primary: 'var(--chart-text-primary)',
+  warning: 'var(--chart-text-warning)',
+  muted: 'var(--chart-text-muted)',
+};
+
+function piePercentages(segments: KpiPieSegment[], total: number): number[] {
+  if (total <= 0) return segments.map(() => 0);
+  const exact = segments.map((s) => (s.value / total) * 100);
+  const floored = exact.map((v) => Math.floor(v));
+  let remainder = 100 - floored.reduce((sum, v) => sum + v, 0);
+  const order = exact
+    .map((v, i) => ({ i, frac: v - floored[i], value: segments[i].value }))
+    .filter((item) => item.value > 0)
+    .sort((a, b) => b.frac - a.frac);
+  for (let idx = 0; idx < order.length && remainder > 0; idx++) {
+    floored[order[idx].i] += 1;
+    remainder -= 1;
+  }
+  return floored;
+}
+
+function KpiPieSvg({
+  segments,
+  percentages,
+  total,
+  ariaLabel,
+  activeIndex,
+  onActiveChange,
+}: {
+  segments: KpiPieSegment[];
+  percentages: number[];
+  total: number;
+  ariaLabel: string;
+  activeIndex: number | null;
+  onActiveChange: (next: number | null | ((prev: number | null) => number | null)) => void;
+}) {
+  const size = 68;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 32;
+  const positive = segments
+    .map((seg, index) => ({ seg, index }))
+    .filter(({ seg }) => seg.value > 0);
+
+  const sliceHandlers = (index: number, seg: KpiPieSegment) => ({
+    tabIndex: 0,
+    role: 'button' as const,
+    'aria-label': `${seg.label}: ${seg.value.toLocaleString()} (${percentages[index]}%)`,
+    onMouseEnter: () => onActiveChange(index),
+    onMouseLeave: () => onActiveChange((prev) => (prev === index ? null : prev)),
+    onFocus: () => onActiveChange(index),
+    onBlur: () => onActiveChange((prev) => (prev === index ? null : prev)),
+    onClick: () => onActiveChange((prev) => (prev === index ? null : index)),
+    onKeyDown: (e: KeyboardEvent<SVGElement>) => {
+      if (e.key === 'Escape') {
+        onActiveChange(null);
+        e.currentTarget.blur();
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onActiveChange((prev) => (prev === index ? null : index));
+      }
+    },
+  });
+
+  if (positive.length === 1) {
+    const { seg, index } = positive[0];
+    return (
+      <svg
+        className="kpi-pie-svg"
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        role="group"
+        aria-label={ariaLabel}
+      >
+        <circle
+          className="kpi-pie-slice"
+          cx={cx}
+          cy={cy}
+          r={r}
+          fill={KPI_PIE_TONE_VAR[seg.tone]}
+          {...sliceHandlers(index, seg)}
+        />
+      </svg>
+    );
+  }
+
+  let angle = -Math.PI / 2;
+  const wedges = positive.map(({ seg, index }) => {
+    const fraction = seg.value / total;
+    const sweep = fraction * 2 * Math.PI;
+    const startAngle = angle;
+    const endAngle = angle + sweep;
+    angle = endAngle;
+
+    const x1 = cx + r * Math.cos(startAngle);
+    const y1 = cy + r * Math.sin(startAngle);
+    const x2 = cx + r * Math.cos(endAngle);
+    const y2 = cy + r * Math.sin(endAngle);
+    const largeArc = fraction > 0.5 ? 1 : 0;
+    const d = [
+      `M ${cx} ${cy}`,
+      `L ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+      `A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+      'Z',
+    ].join(' ');
+    const dimmed = activeIndex !== null && activeIndex !== index;
+
+    return (
+      <path
+        key={seg.label}
+        className={`kpi-pie-slice${dimmed ? ' kpi-pie-slice--dimmed' : ''}`}
+        d={d}
+        fill={KPI_PIE_TONE_VAR[seg.tone]}
+        stroke="var(--surface)"
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+        {...sliceHandlers(index, seg)}
+      />
+    );
+  });
+
+  return (
+    <svg
+      className="kpi-pie-svg"
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      role="group"
+      aria-label={ariaLabel}
+    >
+      {wedges}
+    </svg>
+  );
+}
+
+export function KpiCard({ k, pie, open }: { k: Kpi; pie?: KpiPie; open?: OpenList }) {
+  const [activeSlice, setActiveSlice] = useState<number | null>(null);
   const raw = String(k.value ?? '').trim();
   const isUnavailable = raw.toLowerCase() === 'n/a' || raw === '—' || raw === '-';
   const isLongText = !isUnavailable && raw.length > 10;
 
+  const pieSegments = pie?.segments.filter((s) => Number.isFinite(s.value) && s.value >= 0) ?? [];
+  const pieTotal = pieSegments.reduce((sum, s) => sum + s.value, 0);
+  const showPie = pieSegments.length > 0 && pieTotal > 0;
+  const percentages = showPie ? piePercentages(pieSegments, pieTotal) : [];
+  const pieAriaLabel = showPie
+    ? (pie?.ariaLabel
+      ?? pieSegments
+        .map((seg, i) => `${seg.ariaLabel ?? seg.label}: ${seg.value.toLocaleString()} (${percentages[i]}%)`)
+        .join(', '))
+    : '';
+  const activeSegment = showPie && activeSlice !== null ? pieSegments[activeSlice] : null;
+
   return (
-    <article id={kpiAnchorId(k.label)} className={`card kpi-card ${KPI_TONE[k.status]}`}>
+    <article
+      id={kpiAnchorId(k.label)}
+      className={`card kpi-card ${KPI_TONE[k.status]}`}
+      title={k.hint || undefined}
+    >
       <div className="kpi-heading">
         <span className="caption kpi-label">{k.label}</span>
         <StatusChip status={k.status}>{k.statusText}</StatusChip>
       </div>
-      <strong
-        className={`kpi-value${isUnavailable ? ' kpi-value--unavailable' : ''}${isLongText ? ' kpi-value--text' : ''}`}
-      >
-        {k.value}
-      </strong>
-      {k.hint && <p className="kpi-hint">{k.hint}</p>}
+      {showPie ? (
+        <div className="kpi-body--with-pie">
+          <div className="kpi-pie-details">
+            {open ? (
+              // The pie has its own controls, so this button covers only the number.
+              <button
+                type="button"
+                className="kpi-value kpi-open-inline"
+                aria-haspopup="dialog"
+                aria-label={`${k.label}: ${k.value}. Open the list`}
+                data-list={open.key}
+                onClick={open.run}
+              >
+                {k.value}
+              </button>
+            ) : (
+              <strong
+                className={`kpi-value${isUnavailable ? ' kpi-value--unavailable' : ''}${isLongText ? ' kpi-value--text' : ''}`}
+              >
+                {k.value}
+              </strong>
+            )}
+            <ul className="kpi-pie-legend" aria-label="Breakdown">
+              {pieSegments.map((seg) => (
+                <li
+                  key={seg.label}
+                  className="kpi-pie-legend-item"
+                  style={{ color: KPI_PIE_TEXT_VAR[seg.tone] }}
+                >
+                  {seg.open ? (
+                    <button
+                      type="button"
+                      className="kpi-open-inline"
+                      aria-haspopup="dialog"
+                      aria-label={`${seg.ariaLabel ?? seg.label}: ${seg.value.toLocaleString()}. Open the list`}
+                      data-list={seg.open.key}
+                      onClick={seg.open.run}
+                    >
+                      {seg.label} {seg.value.toLocaleString()}
+                    </button>
+                  ) : `${seg.label} ${seg.value.toLocaleString()}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div
+            className="kpi-pie-visual"
+            onMouseLeave={() => setActiveSlice(null)}
+          >
+            <KpiPieSvg
+              segments={pieSegments}
+              percentages={percentages}
+              total={pieTotal}
+              ariaLabel={pieAriaLabel}
+              activeIndex={activeSlice}
+              onActiveChange={setActiveSlice}
+            />
+            {activeSegment && activeSlice !== null && (
+              <div className="kpi-pie-tooltip" role="status">
+                {activeSegment.label}: {activeSegment.value.toLocaleString()} ({percentages[activeSlice]}%)
+              </div>
+            )}
+          </div>
+        </div>
+      ) : open ? (
+        // The button's hit area covers the card (see .kpi-open), so nothing interactive is nested in it.
+        <button
+          type="button"
+          className="kpi-value kpi-open"
+          aria-haspopup="dialog"
+          aria-label={`${k.label}: ${k.value}. Open the list`}
+          data-list={open.key}
+          onClick={open.run}
+        >
+          {k.value}
+        </button>
+      ) : (
+        <strong
+          className={`kpi-value${isUnavailable ? ' kpi-value--unavailable' : ''}${isLongText ? ' kpi-value--text' : ''}`}
+        >
+          {k.value}
+        </strong>
+      )}
     </article>
   );
 }

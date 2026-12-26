@@ -1,8 +1,8 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { SERVICES } from '@hub/shared';
-import { Activity, LayoutDashboard, ScrollText, ShieldCheck } from 'lucide-react';
+import { Activity, ExternalLink, LayoutDashboard, ScrollText, ShieldCheck } from 'lucide-react';
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { Link, NavLink, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { isDemoMode, setDemoMode, subscribeDemoMode } from './data/client';
@@ -21,6 +21,11 @@ const ConfigurationChecks = lazy(() => import('./pages/ConfigurationChecks'));
 
 const groups = [...new Set(SERVICES.map((s) => s.group))];
 const active = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
+
+const OPERATIONS_LINKS = [
+  { label: 'Microsoft RCA', href: 'https://testconnectivity.microsoft.com/tests/exo' },
+  { label: 'Microsoft Header Analyzer', href: 'https://mha.azurewebsites.net/' },
+] as const;
 
 interface OnboardingData {
   tenantStatus: 'pending' | 'active' | 'revoked';
@@ -233,6 +238,18 @@ function Shell({
                     <span>{service.label}</span>
                   </NavLink>
                 ))}
+                {group === 'Operations' &&
+                  OPERATIONS_LINKS.map((link) => (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <ExternalLink aria-hidden="true" />
+                      <span>{link.label}</span>
+                    </a>
+                  ))}
               </Fragment>
             ))}
           </nav>
@@ -305,17 +322,16 @@ export default function App({ msalError }: { msalError?: string | null }) {
   const demo = useSyncExternalStore(subscribeDemoMode, isDemoMode);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { pathname, search, hash } = useLocation();
 
   useEffect(() => {
-    if (searchParams.get('demo') !== 'true') return;
+    const next = new URLSearchParams(search);
+    if (next.get('demo') !== 'true') return;
     setDemoMode(true);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('demo');
-      return next;
-    }, { replace: true });
-  }, [searchParams, setSearchParams]);
+    next.delete('demo');
+    // setSearchParams would drop the hash.
+    navigate({ pathname, search: next.toString(), hash }, { replace: true });
+  }, [pathname, search, hash, navigate]);
 
   const startDemo = useCallback(() => {
     queryClient.clear();

@@ -1,8 +1,10 @@
 import type { DataTable, HealthItems, InsightResult, Kpi, ServiceChart, Status } from '@hub/shared';
 import type { Graph } from '../graph';
+import type { StoredList } from '../details';
 
 export type Collector = (g: Graph, tid: string) => Promise<{
   kpis: Kpi[]; tables: DataTable[]; charts?: ServiceChart[]; findings?: InsightResult[]; healthItems?: HealthItems;
+  lists?: StoredList[];
 }>;
 
 export const kpi = (label: string, value: string | number, status: Status, statusText: string, hint: string): Kpi => ({

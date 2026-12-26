@@ -42,6 +42,9 @@ export function freshSnapshot(s: ServiceSnapshot, now: number): boolean {
   return !s.error && !s.notImplemented && recent(s, now);
 }
 
+// These pages show no Details section; their rows stay available on findings[].tables.
+const FINDING_TABLES_NOT_MERGED = new Set<ServiceSnapshot['service']>(['entra', 'intune', 'exchange', 'sharepoint', 'onedrive']);
+
 // Re-evaluate age at read time, including when the scheduler is offline.
 export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): ServiceSnapshot {
   if (s.posture?.length) {
@@ -68,11 +71,16 @@ export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): Ser
       kpis: [], tables: [], charts: [],
     };
   });
-  const mergedCharts = [...findings.flatMap((f) => f.charts ?? []), ...(s.charts ?? [])];
+  const findingCharts = findings.flatMap((f) => f.charts ?? []);
+  const serviceCharts = s.charts ?? [];
+  const mergedCharts =
+    s.service === 'sharepoint'
+      ? [...serviceCharts, ...findingCharts]
+      : [...findingCharts, ...serviceCharts];
   return {
     ...s, findings,
     kpis: [...s.kpis, ...findings.flatMap((f) => f.kpis)],
-    tables: [...s.tables, ...findings.flatMap((f) => f.tables)],
+    tables: FINDING_TABLES_NOT_MERGED.has(s.service) ? s.tables : [...s.tables, ...findings.flatMap((f) => f.tables)],
     ...(mergedCharts.length ? { charts: mergedCharts } : {}),
   };
 }

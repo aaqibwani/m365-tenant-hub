@@ -28,10 +28,11 @@ export async function collectAndStore(tid: string, service: ServiceKey) {
   if (inflight.has(key)) return;
   inflight.add(key);
   try {
-    const snap = await collect(tid, service);
-    await saveSnapshot(tid, snap);
+    const { snapshot, lists } = await collect(tid, service);
+    await saveSnapshot(tid, snapshot, lists);
   } catch (e) {
-    console.error(`storing ${key} failed`, e);
+    // Message only: a Postgres error also carries the failing row, which can name people.
+    console.error(`storing ${key} failed`, e instanceof Error ? e.message : 'Unknown error');
   } finally {
     inflight.delete(key);
   }

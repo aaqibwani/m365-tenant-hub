@@ -1,5 +1,8 @@
 import { ACTIVITY_WINDOWS, type ActivityDays, type Kpi } from '@hub/shared';
 import { z } from 'zod';
+import { opens } from '../details/core';
+import type { SiteRecord } from '../details/storage';
+import type { DirectoryUser } from '../details/users';
 import type { Graph } from '../graph';
 import { kpi, na, safe } from './kit';
 
@@ -18,6 +21,10 @@ function activity(label: string, counts: Record<ActivityDays, number> | undefine
 }
 
 const emptyCounts = () => ({ 30: 0, 90: 0, 180: 0 });
+
+/** The lists an item belongs to, from the same comparison that counts it. */
+const activityTags = (age: number) => ACTIVITY_WINDOWS.map((days) => (age < days ? `active-${days}` : `inactive-${days}`));
+export const ACTIVITY_TAGS = ACTIVITY_WINDOWS.flatMap((days) => [`active-${days}`, `inactive-${days}`]);
 
 // The mailbox counts CSV is a time series, not one row per mailbox.
 export async function mailboxCount(g: Graph, now = Date.now()): Promise<Kpi> {
@@ -47,14 +54,16 @@ export function activityAge(row: ActivityRow): number | undefined {
 
 // A report can omit an inventory item, conceal its ID or leave its last activity blank.
 // Only a valid observed date can put an item in either activity bucket.
+// `onItem` gets each counted row and its activity lists, once the report as a whole is usable.
 export function usageInventory(
   noun: 'sites' | 'teams', rows: ActivityRow[] | null, teamIds?: Set<string>, now = Date.now(),
+  onItem?: (row: ActivityRow, tags: string[]) => void,
 ): Kpi[] {
   const totalLabel = `Total ${noun}`;
   const activeLabel = `Active ${noun}`;
   const inactiveLabel = `Inactive ${noun}`;
   const missing = (reason = reportError) => [
-    metric(totalLabel, teamIds?.size, teamIds ? 'Current Microsoft Teams inventory' : reason),
+    opens(metric(totalLabel, teamIds?.size, teamIds ? 'Current Microsoft Teams inventory' : reason), `${noun}-all`),
     activity(activeLabel, undefined, reason), activity(inactiveLabel, undefined, reason),
   ];
   if (!rows?.length) return missing(reportError);
@@ -68,6 +77,7 @@ export function usageInventory(
   const active = emptyCounts();
   const inactive = emptyCounts();
   let known = 0, included = 0;
+  const counted: [ActivityRow, string[]][] = [];
   for (const row of rows) {
     if (row.reportRefreshDate !== rows[0].reportRefreshDate) return missing('Usage report has mixed refresh dates.');
     if (noun === 'sites' && row.isDeleted !== false) continue;
@@ -78,6 +88,7 @@ export function usageInventory(
     if (key) seen.add(key);
     included++;
     const age = activityAge(row);
+    counted.push([row, age === undefined ? [] : activityTags(age)]);
     if (age === undefined) continue;
     known++;
     for (const days of ACTIVITY_WINDOWS) {
@@ -91,17 +102,20 @@ export function usageInventory(
     ? `Non-deleted sites in the ${stamp} report` : `Usage report only · ${stamp}. Full inventory needs Team.ReadBasic.All.`;
   const coverage = `As of ${stamp} · ${total - known} unknown`;
   const available = known > 0 || total === 0;
+  if (onItem) for (const [row, tags] of counted) onItem(row, tags);
   return [
-    metric(totalLabel, total, scope, noun === 'teams' && !teamIds ? 'Report only' : 'Inventory'),
-    activity(activeLabel, available ? active : undefined, coverage),
-    activity(inactiveLabel, available ? inactive : undefined, coverage),
+    opens(metric(totalLabel, total, scope, noun === 'teams' && !teamIds ? 'Report only' : 'Inventory'), `${noun}-all`),
+    opens(activity(activeLabel, available ? active : undefined, coverage), `${noun}-active-90`),
+    opens(activity(inactiveLabel, available ? inactive : undefined, coverage), `${noun}-inactive-90`),
   ];
 }
 
 export interface LiveSite {
   id: string;
   siteCollectionId?: string;
+  /** Normalized for matching; `url` is the address as Graph returned it. */
   webUrl?: string;
+  url?: string;
   lastModified?: number;
 }
 
@@ -112,7 +126,7 @@ const liveSiteSchema = z.object({
   isPersonalSite: z.boolean().nullish(),
 });
 
-function normalizeUrl(url?: string | null): string | undefined {
+export function normalizeUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
   return url.trim().replace(/\/+$/, '').toLowerCase() || undefined;
 }
@@ -139,6 +153,7 @@ export async function siteInventory(g: Graph): Promise<LiveSite[] | null> {
         id: key,
         siteCollectionId: extractSiteCollectionGuid(key),
         webUrl: normalizeUrl(parsed.data.webUrl),
+        url: parsed.data.webUrl?.trim() || undefined,
         lastModified: instant.safeParse(parsed.data.lastModifiedDateTime).data,
       });
     }
@@ -152,8 +167,23 @@ export function sharePointOverview(
   liveSites: LiveSite[] | null,
   reportRows: ActivityRow[] | null,
   now = Date.now(),
+  onList?: (sites: SiteRecord[], tags: string[]) => void,
 ): Kpi[] {
-  if (!liveSites) return usageInventory('sites', reportRows, undefined, now);
+  const records: SiteRecord[] = [];
+  const done = (kpis: Kpi[]) => {
+    // Activity lists exist only when their KPIs do.
+    if (kpis[0].value !== 'n/a') onList?.(records, ['all', ...(kpis[1].value === 'n/a' ? [] : ACTIVITY_TAGS)]);
+    return kpis;
+  };
+  if (!liveSites) {
+    return done(usageInventory('sites', reportRows, undefined, now, (row, tags) => records.push({
+      id: typeof row.siteId === 'string' ? row.siteId.trim().toLowerCase() : '',
+      url: typeof row.siteUrl === 'string' ? row.siteUrl : undefined,
+      last: date.safeParse(row.lastActivityDate).data,
+      live: false,
+      tags: ['all', ...tags],
+    })));
+  }
 
   const reportById = new Map<string, number>();
   const reportByUrl = new Map<string, number>();
@@ -191,9 +221,10 @@ export function sharePointOverview(
       reportLast !== undefined && liveLast !== undefined
         ? Math.max(reportLast, liveLast)
         : (reportLast ?? liveLast);
-    if (effective === undefined) continue;
+    const ageDays = effective === undefined ? undefined : (now - effective) / day;
+    records.push({ id: s.id, url: s.url, last: effective, live: true, tags: ['all', ...(ageDays === undefined ? [] : activityTags(ageDays))] });
+    if (ageDays === undefined) continue;
     known++;
-    const ageDays = (now - effective) / day;
     for (const days of ACTIVITY_WINDOWS) {
       if (ageDays < days) active[days]++;
       else inactive[days]++;
@@ -207,11 +238,11 @@ export function sharePointOverview(
     ? `Live inventory + ${reportStamp} usage report · ${total - known} unknown`
     : `Live inventory (based on last modified) · ${total - known} unknown`;
 
-  return [
-    metric('Total sites', total, 'Live SharePoint inventory (excludes personal OneDrive sites)'),
-    activity('Active sites', available ? active : undefined, activityHint),
-    activity('Inactive sites', available ? inactive : undefined, activityHint),
-  ];
+  return done([
+    opens(metric('Total sites', total, 'Live SharePoint inventory (excludes personal OneDrive sites)'), 'sites-all'),
+    opens(activity('Active sites', available ? active : undefined, activityHint), 'sites-active-90'),
+    opens(activity('Inactive sites', available ? inactive : undefined, activityHint), 'sites-inactive-90'),
+  ]);
 }
 
 export interface LiveTeam {
@@ -234,18 +265,22 @@ export async function teamInventory(g: Graph): Promise<{ ids: Set<string>; list:
   });
 }
 
-export const userActivityPath = '/users?$select=id,accountEnabled,userType,signInActivity&$top=500';
+export const userActivityPath = '/users?$select=id,accountEnabled,userType,displayName,userPrincipalName,signInActivity&$top=500';
 const user = z.object({
   id: z.string().uuid().toLowerCase(), accountEnabled: z.boolean(), userType: z.enum(['Member', 'Guest']).nullable(),
+  // Used in the list only. A missing name must not turn the counts into n/a.
+  displayName: z.unknown(), userPrincipalName: z.unknown(),
   signInActivity: z.object({ lastSuccessfulSignInDateTime: z.unknown() }).nullish(),
 });
 
-export async function userInventory(g: Graph, now = Date.now()): Promise<Kpi[]> {
+export async function userInventory(
+  g: Graph, now = Date.now(), onList?: (users: DirectoryUser[], tags: string[]) => void,
+): Promise<Kpi[]> {
   // A tenant can consent to directory reads without having sign-in licensing or audit access.
   const users = await safe(async () => {
     const rows = await g.list<unknown>(userActivityPath).catch(error => {
       if (!(error instanceof Error) || !/^Graph 40[013]\b/.test(error.message)) throw error;
-      return g.list<unknown>('/users?$select=id,accountEnabled,userType&$top=999');
+      return g.list<unknown>('/users?$select=id,accountEnabled,userType,displayName,userPrincipalName&$top=999');
     });
     return user.array().parse(rows);
   });
@@ -255,21 +290,29 @@ export async function userInventory(g: Graph, now = Date.now()): Promise<Kpi[]> 
   }
   const active = emptyCounts();
   let disabled = 0, guests = 0, unknown = 0;
+  const records: DirectoryUser[] = [];
   for (const item of users) {
-    if (item.userType === 'Guest') guests++;
-    if (!item.accountEnabled) { disabled++; continue; }
-    const last = instant.safeParse(item.signInActivity?.lastSuccessfulSignInDateTime).data;
-    if (last === undefined || last > now) { unknown++; continue; }
-    for (const days of ACTIVITY_WINDOWS) if (now - last <= days * day) active[days]++;
+    const signIn = instant.safeParse(item.signInActivity?.lastSuccessfulSignInDateTime).data;
+    const last = signIn !== undefined && signIn <= now ? signIn : undefined;
+    const tags = ['all'];
+    records.push({
+      id: item.id, name: item.displayName, upn: item.userPrincipalName, type: item.userType,
+      enabled: item.accountEnabled, lastSignIn: last, tags,
+    });
+    if (item.userType === 'Guest') { guests++; tags.push('guest'); }
+    if (!item.accountEnabled) { disabled++; tags.push('disabled'); continue; }
+    if (last === undefined) { unknown++; continue; }
+    for (const days of ACTIVITY_WINDOWS) if (now - last <= days * day) { active[days]++; tags.push(`active-${days}`); }
   }
   const enabled = users.length - disabled;
   const available = enabled === 0 || unknown < enabled;
+  onList?.(records, ['all', 'disabled', 'guest', ...(available ? ACTIVITY_WINDOWS.map((days) => `active-${days}`) : [])]);
   return [
-    metric('Total users', users.length, `${enabled} enabled · Includes guests`),
-    activity('Active users', available ? active : undefined, available
+    opens(metric('Total users', users.length, `${enabled} enabled · Includes guests`), 'users-all'),
+    opens(activity('Active users', available ? active : undefined, available
       ? `Enabled with a successful sign-in · ${unknown} unknown`
-      : 'No usable sign-in history. Check AuditLog.Read.All and Entra ID P1/P2.'),
-    metric('Disabled users', disabled, 'Accounts with sign-in disabled'),
-    metric('Guest users', guests, 'Guest accounts, enabled or disabled'),
+      : 'No usable sign-in history. Check AuditLog.Read.All and Entra ID P1/P2.'), 'users-active-90'),
+    opens(metric('Disabled users', disabled, 'Accounts with sign-in disabled'), 'users-disabled'),
+    opens(metric('Guest users', guests, 'Guest accounts, enabled or disabled'), 'users-guest'),
   ];
 }
