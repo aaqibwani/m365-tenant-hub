@@ -962,6 +962,7 @@ input::placeholder { color: var(--muted); }
   overflow: visible;
   scroll-margin-top: 88px;
   border-top: 3px solid transparent;
+  transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
 }
 
 .kpi-card.tone-danger {
@@ -1012,11 +1013,19 @@ input::placeholder { color: var(--muted); }
   border-radius: inherit;
 }
 
-.kpi-card:has(.kpi-open:hover) { box-shadow: 0 0 0 2px var(--blue); }
+.kpi-card:has(.kpi-open:hover) {
+  box-shadow: 0 4px 22px color-mix(in srgb, var(--blue) 32%, transparent);
+  transform: translateY(-2px);
+}
+
+/* Covers the gap left by the lift, so the card does not flicker at its bottom edge. */
+.kpi-open:hover::after { bottom: -2px; }
 
 .kpi-card:has(.kpi-open:focus-visible) {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
+  box-shadow: 0 10px 24px rgba(12, 17, 24, 0.16);
+  transform: translateY(-2px);
 }
 
 .kpi-open:focus-visible { outline: none; }
@@ -2057,9 +2066,47 @@ body:has(.main > .card:first-child):not(:has(.app)):not(:has(.auth-page)) .main 
 
 /* Reduced motion */
 
+/* Entrance motion. Runs when an element is added, so refreshed data does not replay it.
+   The fill is backwards only: a kept transform would block the hover lift. */
+@keyframes card-rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes drawer-slide {
+  from { transform: translateX(100%); }
+}
+
+.kpi-grid > .kpi-card,
+.job-grid > .job-card:where(:not(.job-card-skeleton)) {
+  animation: card-rise 0.25s ease-out backwards;
+}
+
+:is(.kpi-grid, .job-grid) > :nth-child(2) { animation-delay: 0.03s; }
+:is(.kpi-grid, .job-grid) > :nth-child(3) { animation-delay: 0.06s; }
+:is(.kpi-grid, .job-grid) > :nth-child(4) { animation-delay: 0.09s; }
+:is(.kpi-grid, .job-grid) > :nth-child(5) { animation-delay: 0.12s; }
+:is(.kpi-grid, .job-grid) > :nth-child(6) { animation-delay: 0.15s; }
+:is(.kpi-grid, .job-grid) > :nth-child(7) { animation-delay: 0.18s; }
+:is(.kpi-grid, .job-grid) > :nth-child(n + 8) { animation-delay: 0.21s; }
+
+.detail-drawer-backdrop { animation: fade-in 0.2s ease-out; }
+.detail-drawer { animation: drawer-slide 0.2s ease-out; }
+
+@media (max-width: 640px) {
+  .detail-drawer { animation-name: fade-in; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .kpi-card:has(.kpi-open:hover),
+  .kpi-card:has(.kpi-open:focus-visible) { transform: none; }
+
   *, *::before, *::after {
     scroll-behavior: auto !important;
+    animation-delay: 0s !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
