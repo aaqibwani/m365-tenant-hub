@@ -39,6 +39,20 @@ describe('present finding tables', () => {
   });
 });
 
+describe('insight cards without a result', () => {
+  const tid = '11111111-1111-1111-1111-111111111111';
+  it.each([
+    ['warming', 'Building history'], ['incomplete', 'Incomplete'], ['unavailable', 'Unavailable'],
+  ] as const)('keeps every card and shows %s as "%s"', (state, statusText) => {
+    const f = unavailable('I06', 'Review');
+    f.evidence.state = state;
+    expect(present(snap({ service: 'sharepoint', findings: [f] }), tid).kpis).toMatchObject([
+      { label: 'Sites reaching allocation within 30 days', value: 'n/a', status: 'in', statusText },
+      { label: 'Storage added, 14 days', value: 'n/a', status: 'in', statusText },
+    ]);
+  });
+});
+
 describe('correlateInsights', () => {
   it('isolates keys and suppresses disabled, incomplete and stale findings even on old snapshots', async () => {
     const tid = '11111111-1111-1111-1111-111111111111';
@@ -58,7 +72,10 @@ describe('correlateInsights', () => {
     f.evidence.state = 'incomplete';
     expect(correlateInsights([stored])).toEqual([]);
     f.evidence.asOf = '2020-01-01';
-    expect(present(stored, tid).findings?.[0]).toMatchObject({ evidence: { state: 'delayed' }, kpis: [], tables: [] });
+    expect(present(stored, tid).findings?.[0]).toMatchObject({
+      evidence: { state: 'delayed' }, tables: [],
+      kpis: [{ label: 'Sign-in failure clusters, last hour', value: 'n/a', status: 'in', statusText: 'Delayed' }],
+    });
     expect((await measure(tid, 'I02', async () => { throw new Error('Graph 403'); }))[0].evidence.state).toBe('unavailable');
   });
 

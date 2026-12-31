@@ -117,6 +117,9 @@ function buildEntraSignInTrend(): ServiceChart {
   };
 }
 
+/** Total site storage per day, oldest first. The trend chart and the storage KPI both use it. */
+const SITE_STORAGE_TB = [18.58, 18.6, 18.63, 18.66, 18.69, 18.7, 18.72, 18.75, 18.78, 18.81, 18.84, 18.86, 18.88, 18.9];
+
 function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
   const reportAsOf = isoAgo(4 * HOUR);
 
@@ -190,18 +193,30 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
         {
           evidence: {
             id: 'I02',
-            title: 'Interactive sign-in failure clusters (24h)',
+            title: 'Interactive sign-in failure clusters',
             state: 'ready',
             asOf: isoAgo(18 * 60_000),
-            coverage: 'Interactive user sign-ins in the last 24 hours across Entra ID',
+            coverage: '8/8 eligible app-window pairs compared',
             confidence: 'high',
             status: 'wn',
-            detail: '47 interactive sign-in failures clustered around Conditional Access error 53003 (29 events) and expired MFA sessions (18 events), concentrated on 6 users.',
-            deviceContext: '19 of 29 Conditional Access blocks originated from unmanaged Windows devices missing Intune compliance.',
-            action: 'Review the top failing Conditional Access policies and help affected users enroll unmanaged devices in Intune.',
+            detail: '2 app and error clusters in the last measured hour, at least twice the usual rate for this hour. The largest affects 34 users.',
+            action: 'Review these apps and error codes in Entra sign-in logs.',
           },
-          kpis: [],
-          tables: [],
+          kpis: [{
+            label: 'Sign-in failure clusters, last hour',
+            value: '2',
+            status: 'wn',
+            statusText: 'Review',
+            hint: '2 app and error clusters in the last measured hour, at least twice the usual rate for this hour.',
+          }],
+          tables: [{
+            title: 'Sustained failures by application and error',
+            columns: ['Application ID', 'Error', 'Start (UTC)', 'Users/attempts 1', 'Users/attempts 2', 'Rates 1 / 2', 'Baseline 1 / 2'],
+            rows: [
+              ['6f1d2c84-3b7a-4e59-9c02-5a8e7d41b390', '53003', isoAgo(66 * 60_000), '34/212', '31/205', '16.04% / 15.12%', '3.10% / 3.30%'],
+              ['b27e90a5-81cc-4d36-a4f7-0e63c95d218b', '50078', isoAgo(51 * 60_000), '14/120', '12/118', '11.67% / 10.17%', '2.40% / 2.60%'],
+            ],
+          }],
         },
       ],
       posture: [
@@ -441,11 +456,18 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
             asOf: reportAsOf,
             coverage: '1,324 active user mailboxes tracked over 21 days of daily usage history',
             confidence: 'high',
-            status: 'wn',
-            detail: '2 mailboxes are already at 99%–100% of their 100 GB limit and 3 additional mailboxes are projected to cross 95% within 30 days.',
-            action: 'Enable auto-expanding archiving or clean up large Sent/Deleted folders for the top growing mailboxes.',
+            status: 'cr',
+            detail: '2 mailboxes are at a storage limit and 3 more are expected to reach one within 30 days.',
+            action: 'Review primary usage and quotas with mailbox owners.',
           },
-          kpis: [],
+          kpis: [{
+            label: 'Mailboxes reaching a limit within 30 days',
+            listKey: 'mailboxes-to-review',
+            value: '5',
+            status: 'cr',
+            statusText: 'Action needed',
+            hint: '2 mailboxes are at a storage limit and 3 more are expected to reach one within 30 days.',
+          }],
           tables: [],
         },
       ],
@@ -565,29 +587,55 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
             title: 'SharePoint site storage growth',
             state: 'ready',
             asOf: reportAsOf,
-            coverage: '418 SharePoint sites tracked across 30 days of daily storage reports',
+            coverage: '418 SharePoint sites tracked across 14 days of daily storage reports',
             confidence: 'high',
             status: 'wn',
-            detail: 'Tenant SharePoint storage grew by 640 GB over the past 30 days, led by Media Assets (+290 GB) and Product Engineering (+185 GB).',
-            action: 'Review version history limits on the top two fast-growing document libraries and archive completed project sites.',
+            detail: '1 site is at its reported allocation and 4 more are expected to reach it within 30 days.',
+            action: 'Review site growth and verify allocation settings.',
           },
-          kpis: [],
+          kpis: [
+            {
+              label: 'Sites reaching allocation within 30 days',
+              listKey: 'sites-to-review',
+              value: '5',
+              status: 'wn',
+              statusText: 'Review',
+              hint: '1 site is at its reported allocation and 4 more are expected to reach it within 30 days.',
+            },
+            {
+              label: 'Storage added, 14 days',
+              value: `${((SITE_STORAGE_TB[SITE_STORAGE_TB.length - 1] - SITE_STORAGE_TB[0]) * 1024).toFixed(1)} GB`,
+              status: 'in',
+              statusText: 'Info',
+              hint: `Change in total storage across tracked sites from ${dateAgo(13)} to ${dateAgo(0)}.`,
+            },
+          ],
           tables: [],
         },
         {
           evidence: {
             id: 'I26',
-            title: 'Mapped Microsoft 365 group sites without owners',
+            title: 'Microsoft 365 group sites without owners',
             state: 'ready',
             asOf: isoAgo(35 * 60_000),
             coverage: '296 group-connected SharePoint sites verified against Entra group ownership',
             confidence: 'high',
-            status: 'ok',
-            detail: 'All 296 mapped Microsoft 365 group sites have at least one active owner assigned.',
-            action: 'Continue periodic access reviews for externally shared group sites.',
+            status: 'wn',
+            detail: '3 of 296 mapped Microsoft 365 group sites have no user among the group owners.',
+            action: 'Review the connected groups and assign an owner.',
           },
-          kpis: [],
-          tables: [],
+          kpis: [{
+            label: 'Group sites without an owner',
+            value: '3',
+            status: 'wn',
+            statusText: 'Review',
+            hint: 'Checked 296 mapped Microsoft 365 group sites for a user among the group owners.',
+          }],
+          tables: [{
+            title: 'Group sites without an owner',
+            columns: ['Root site'],
+            rows: ['Events2005', 'Partners2004', 'Suppliers2006'].map((name) => [`https://contoso.sharepoint.com/sites/${name}`]),
+          }],
         },
       ],
       posture: [
@@ -627,7 +675,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           subtitle: 'Total storage across 418 sites · led by Media Assets & Product Engineering',
           unit: 'TB',
           series: [{ key: 'tb', label: 'Storage used', tone: 'primary' }],
-          points: [18.58, 18.6, 18.63, 18.66, 18.69, 18.7, 18.72, 18.75, 18.78, 18.81, 18.84, 18.86, 18.88, 18.9].map((tb, i) => ({
+          points: SITE_STORAGE_TB.map((tb, i) => ({
             label: shortDateAgo(13 - i),
             values: { tb },
           })),
@@ -806,13 +854,31 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
             coverage: '1,142 Intune managed devices across Windows, macOS, and iOS',
             confidence: 'high',
             status: 'wn',
-            detail: '12 of 19 non-compliant devices are running Windows 11 23H2 builds missing the latest monthly security cumulative update.',
-            deviceContext: '9 non-compliant endpoints also triggered Conditional Access blocks in the last 24h (correlated with I02).',
-            auditContext: 'Last compliance policy change was made 6 days ago by intune.admin@contoso.com (Minimum OS version update).',
-            action: 'Verify Windows Update rings on the 12 affected endpoints and renew the Apple MDM Push certificate before day 0.',
+            detail: 'Compliance on Windows 10.0.22631 fell by 11 percentage points since the previous snapshot. 12 of its 45 devices are non-compliant.',
+            deviceContext: '9 of 19 non-compliant devices were also blocked by Conditional Access in the last 24 hours.',
+            action: 'Review device check-ins and compliance policies for the affected OS versions.',
           },
-          kpis: [],
-          tables: [],
+          kpis: [
+            {
+              label: 'OS versions with compliance drops',
+              value: '1',
+              status: 'wn',
+              statusText: 'Review',
+              hint: 'At least 10 percentage points down, with 30+ eligible devices in both snapshots.',
+            },
+            {
+              label: 'Non-compliant devices blocked by Conditional Access',
+              value: '9',
+              status: 'wn',
+              statusText: '24 hours',
+              hint: '9 of 19 non-compliant devices were also blocked by Conditional Access in the last 24 hours.',
+            },
+          ],
+          tables: [{
+            title: 'Fresh device compliance by OS version',
+            columns: ['OS', 'Version', 'Previous eligible', 'Eligible', 'Previous', 'Current', 'Change', 'Regression'],
+            rows: [['Windows', '10.0.22631', '45', '45', '84.4%', '73.3%', '-11.1 pp', 'Yes']],
+          }],
         },
       ],
       posture: [
@@ -868,7 +934,7 @@ function buildDemoSnapshots(collectedAt: string): ServiceSnapshot[] {
           unit: '%',
           items: [
             { label: 'iOS', value: 99.1, secondaryValue: 99.1, secondaryLabel: '24h ago', tone: 'success', detail: '220/222 compliant' },
-            { label: 'Windows', value: 98.2, secondaryValue: 98.9, secondaryLabel: '24h ago', tone: 'primary', detail: '668/680 compliant' },
+            { label: 'Windows', value: 98.2, secondaryValue: 99.0, secondaryLabel: '24h ago', tone: 'primary', detail: '668/680 compliant' },
             { label: 'macOS', value: 97.9, secondaryValue: 98.3, secondaryLabel: '24h ago', tone: 'primary', detail: '235/240 compliant' },
           ],
         },
@@ -1193,7 +1259,7 @@ const demoCorrelatedInsights: CorrelatedInsight[] = [
     id: 'corr-entra-intune',
     severity: 'wn',
     title: 'Conditional Access sign-in blocks correlate with non-compliant Windows endpoints',
-    detail: '19 of 29 Entra Conditional Access blocks (I02) originated from Intune non-compliant Windows devices missing recent updates (I07).',
+    detail: '9 of 19 non-compliant devices were also blocked by Conditional Access in the last 24 hours. Most of the 19 run Windows.',
     services: ['entra', 'intune'],
     path: '/insights',
   },
@@ -1389,7 +1455,10 @@ function buildDemoAuditEntries(): AuditLogEntry[] {
 let lastCollectedAt = new Date().toISOString();
 
 function getSnapshots(): ServiceSnapshot[] {
-  return buildDemoSnapshots(lastCollectedAt);
+  // The API also adds the insight cards to the page's own cards.
+  return buildDemoSnapshots(lastCollectedAt).map((s) => ({
+    ...s, kpis: [...s.kpis, ...(s.findings ?? []).flatMap((f) => f.kpis)],
+  }));
 }
 
 export const mockClient: DashboardClient = {

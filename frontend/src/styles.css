@@ -949,6 +949,9 @@ input::placeholder { color: var(--muted); }
 @media (min-width: 1100px) {
   .kpi-grid:has(> :last-child:nth-child(3)),
   .kpi-grid:has(> :last-child:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi-grid:has(> :last-child:nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .kpi-grid:has(> :last-child:nth-child(5)) > * { grid-column: span 2; }
+  .kpi-grid:has(> :last-child:nth-child(5)) > :nth-child(n + 4) { grid-column: span 3; }
   .kpi-grid:has(> :last-child:nth-child(7)) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .kpi-grid:has(> :last-child:nth-child(7)) > * { grid-column: span 3; }
   .kpi-grid:has(> :last-child:nth-child(7)) > :nth-child(n + 5) { grid-column: span 4; }
@@ -1216,7 +1219,7 @@ input::placeholder { color: var(--muted); }
   color: var(--muted);
 }
 
-.graph-evidence, .delivery-lookup, .posture {
+.delivery-lookup, .posture {
   padding: 20px;
   margin-bottom: 16px;
 }
@@ -1245,10 +1248,7 @@ input::placeholder { color: var(--muted); }
 .posture .table-card { margin: 12px 0; box-shadow: none; }
 .posture .caption a { color: inherit; text-decoration: underline; }
 
-.graph-evidence article { padding-top: 12px; }
-.graph-evidence article + article { margin-top: 14px; border-top: 1px solid var(--border); }
-.graph-evidence p, .delivery-lookup p { margin: 5px 0 0; }
-.evidence-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.delivery-lookup p { margin: 5px 0 0; }
 
 .delivery-lookup fieldset {
   display: flex;
@@ -2917,11 +2917,31 @@ h1:focus,
   font-size: 13px;
 }
 
+.detail-action {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.detail-action h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--blue);
+}
+
+.detail-action p { margin: 0; }
+
 .detail-section .detail-notice { margin-bottom: 0; }
 
 .detail-link { margin-top: 18px; }
 .detail-total { margin: 0 0 12px; }
-.detail-row-title { overflow-wrap: anywhere; }
+.detail-section .detail-row-title { overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; color: var(--text); }
 
 .detail-footnote { margin: 22px 0 0; }
 
@@ -3006,7 +3026,6 @@ h1:focus,
     grid-template-columns: 1fr;
   }
 
-  .service-insights-split .graph-evidence,
   .service-insights-split .table-card {
     margin-bottom: 0;
     height: 100%;

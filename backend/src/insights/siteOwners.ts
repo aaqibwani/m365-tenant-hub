@@ -2,7 +2,7 @@ import type { InsightResult } from '@hub/shared';
 import { z } from 'zod';
 import { kpi, level } from '../collectors/kit';
 import type { Graph } from '../graph';
-import { unavailable } from './evidence';
+import { INSIGHT_KPIS, unavailable } from './evidence';
 
 const group = z.object({ id: z.string().uuid(), groupTypes: z.array(z.string()), onPremisesSyncEnabled: z.boolean().nullable() });
 const site = z.object({ id: z.string().min(1), webUrl: z.string().url().startsWith('https://') });
@@ -54,7 +54,7 @@ export async function siteOwners(g: Graph): Promise<InsightResult> {
   return {
     evidence: { id: 'I26', title, status, state: 'ready', asOf: new Date().toISOString(), coverage, confidence: 'medium',
       detail: `${missing.length} mapped sites have no user listed among group owners.`, action },
-    kpis: [kpi(title, missing.length, status, missing.length ? 'Review' : 'None found', action)],
+    kpis: [kpi(INSIGHT_KPIS.I26[0], missing.length, status, missing.length ? 'Review' : 'None found', `Checked ${checked} mapped Microsoft 365 group sites for a user among the group owners.`)],
     tables: missing.length ? [{ title, columns: ['Root site'], rows: missing.slice(0, 50) }] : [],
   };
 }

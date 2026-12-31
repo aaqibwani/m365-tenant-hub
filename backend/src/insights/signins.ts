@@ -1,5 +1,6 @@
 import type { InsightResult, ServiceChart } from '@hub/shared';
 import type { Graph } from '../graph';
+import { INSIGHT_KPIS } from './evidence';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const WINDOW = 15 * 60_000;
@@ -276,7 +277,7 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
         id: 'I02', title, state: 'ready', status, asOf, coverage, confidence: 'medium', detail,
         action: matches.length ? 'Review these apps and error codes in Entra sign-in logs.' : 'Continue monitoring interactive sign-ins.',
       },
-      kpis: [{ label: title, value: String(matches.length), status, statusText: matches.length ? 'Review' : 'None detected', hint: detail }],
+      kpis: [{ label: INSIGHT_KPIS.I02[0], value: String(matches.length), status, statusText: matches.length ? 'Review' : 'None detected', hint: detail }],
       charts,
       tables: matches.length ? [{
         title: 'Sustained failures by application and error',

@@ -158,6 +158,18 @@ describe('I06 site growth', () => {
     expect(out.kpis[0].value).toBe('0');
   });
 
+  it('reports storage added only when the reports cover the window', async () => {
+    const GB = 1024 ** 3;
+    const at = (d: number) => ({ ...site(d), storageUsedInBytes: (10 + d) * GB, storageAllocatedInBytes: 500 * GB });
+    for (let d = 0; d < 11; d++) await capacity('t', 'sharepoint', [at(d)], time(d));
+    const early = await capacity('t', 'sharepoint', [at(11)], time(11));
+    expect(early.kpis[1]).toMatchObject({ label: 'Storage added, 14 days', value: 'n/a', statusText: 'Building history' });
+    const out = await capacity('t', 'sharepoint', [at(13)], time(13));
+    expect(out.kpis[1]).toMatchObject({ value: '13.0 GB', status: 'in' });
+    const shrunk = await capacity('t', 'sharepoint', [{ ...at(13), storageUsedInBytes: 4 * GB }], time(13));
+    expect(shrunk.kpis[1].value).toBe('-6.0 GB');
+  });
+
   it('stores one point per recent date and evaluates only the latest report', async () => {
     const out = await capacity('t', 'sharepoint', [site(0), site(8), site(7)], time(8));
     expect(vi.mocked(savePoints).mock.calls[0][2].map(p => p.at).sort()).toEqual([time(7), time(8)]);

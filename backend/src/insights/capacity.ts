@@ -1,8 +1,9 @@
-import type { InsightResult, ServiceChart } from '@hub/shared';
+import type { InsightResult, Kpi, ServiceChart } from '@hub/shared';
 import { REPORT_MAX_AGE_DAYS } from '../collectors/inventory';
-import { kpi, na } from '../collectors/kit';
+import { kpi, na, size } from '../collectors/kit';
 import { opens } from '../details/core';
 import type { CapacityRow } from '../details/storage';
+import { INSIGHT_KPIS } from './evidence';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const DAY = 86_400_000;
@@ -108,6 +109,22 @@ function threshold(used: number, target: number | null, rate: number | null, rea
   return { days, text: `${amount(target)} · ${eta}` };
 }
 
+/** Change in total tracked storage across the window, from the same totals as the trend chart. */
+function storageAdded(history: { at: number; data: Daily }[]): Kpi {
+  const label = INSIGHT_KPIS.I06[1];
+  const first = history[0];
+  const last = history[history.length - 1];
+  // One late or missing report day at the start is fine. Anything shorter is not a 14-day figure.
+  if (last.at - first.at < (WINDOW - 2) * DAY) {
+    return kpi(label, 'n/a', 'in', 'Building history', `Needs storage reports that cover ${WINDOW} days.`);
+  }
+  const sum = (data: Daily) => Object.values(data).reduce((n, m) => n + m.used, 0);
+  const change = sum(last.data) - sum(first.data);
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  return kpi(label, `${change < 0 ? '-' : ''}${size(Math.abs(change))}`, 'in', 'Info',
+    `Change in total storage across tracked sites from ${day(first.at)} to ${day(last.at)}.`);
+}
+
 export async function capacity(
   tid: string, service: 'exchange' | 'sharepoint', rows: Row[], now = Date.now(),
   /** Gets every row that the KPI counts. Snapshots are kept for months, so only the top rows go in the table. */
@@ -116,7 +133,7 @@ export async function capacity(
   const mailbox = service === 'exchange';
   const id = mailbox ? 'I14' : 'I06';
   const title = mailbox ? 'Primary mailbox capacity forecast' : 'SharePoint site storage growth';
-  const label = mailbox ? 'Primary mailboxes to review' : 'Sites to review for storage growth';
+  const label = INSIGHT_KPIS[id][0];
   const kind = `capacity:${service}`;
   const reports = new Map<number, Row[]>();
   let invalid = 0;
@@ -142,7 +159,7 @@ export async function capacity(
   function missing(state: Evidence['state'], detail: string, action: string): InsightResult {
     return {
       evidence: { id, title, state, asOf, coverage: `0/${rows.length} rows evaluated`, confidence: 'unknown', action, detail, status: 'in' },
-      kpis: [na(label, detail)], tables: [],
+      kpis: INSIGHT_KPIS[id].map((name) => na(name, detail)), tables: [],
     };
   }
   if (latest === undefined) {
@@ -252,7 +269,8 @@ export async function capacity(
   }
   return {
     evidence: { id, title, state, asOf, coverage, confidence: hasCount || projected ? 'medium' : 'unknown', action, detail, status },
-    kpis: [opens(kpi(label, hasCount ? review : 'n/a', status, review ? 'Review' : state, detail), mailbox ? 'mailboxes-to-review' : 'sites-to-review')],
+    kpis: [opens(kpi(label, hasCount ? review : 'n/a', status, !hasCount ? 'No data' : status === 'cr' ? 'Action needed' : review ? 'Review' : 'Healthy', detail),
+      mailbox ? 'mailboxes-to-review' : 'sites-to-review'), ...(mailbox ? [] : [storageAdded(history)])],
     charts,
     tables: [{
       title: `${title} · estimates from ${asOf!.slice(0, 10)}`,

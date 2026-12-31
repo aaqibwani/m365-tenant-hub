@@ -240,9 +240,23 @@ const SOURCES: Record<DetailSource, () => DemoItem[]> = {
     subtitle: `contoso.sharepoint.com/sites/${BIG_SITES[i]}`, link: siteLink(BIG_SITES[i]),
   })),
 
-  // The demo has no capacity counts, so nothing opens these.
-  'mailbox-capacity': () => [],
-  'site-growth': () => [],
+  // The same mailboxes as the first five in the 90% list.
+  'mailbox-capacity': () => ([['100 GiB', '0.3 GiB', 'Reached', 'Reached'], ['100 GiB', '0.1 GiB', 'Reached', 'Reached'], ['96 GiB', '0.2 GiB', '~10 d', '~20 d'], ['95 GiB', '0.2 GiB', '~15 d', '~25 d'], ['94 GiB', '0.22 GiB', '~19 d', '~28 d']] as const)
+    .map(([used, growth, warn, end], i) => ({
+      title: upn(i + 400), cells: [used, `100 GiB · ${end}`], tags: ['review'],
+      sections: [
+        section('Capacity estimate', { Used: used, 'Median growth/day': growth, 'Warning · ETA': `98 GiB · ${warn}`, 'Prohibit send · ETA': `100 GiB · ${end}`, 'Report date': dateAgo(1) }),
+        ...mailboxLive(i, i % 3 ? 'Off' : 'On'),
+      ],
+    })),
+  'site-growth': () => ([['MediaAssets', '4.2 TiB', '4 GiB', '100%', '4.2 TiB · Reached'], ['ProductEngineering', '3.1 TiB', '13.2 GiB', '94%', '3.3 TiB · ~16 d'], ['Campaigns2004', '22 GiB', '0.15 GiB', '88%', '25 GiB · ~20 d'], ['Research2004', '43 GiB', '0.3 GiB', '86%', '50 GiB · ~24 d'], ['CustomerMigrations', '1.8 TiB', '7.5 GiB', '91%', '2 TiB · ~28 d']] as const)
+    .map(([name, used, growth, share, end], i) => ({
+      title: name, subtitle: `contoso.sharepoint.com/sites/${name}`, cells: [used, end], tags: ['review'], link: siteLink(name),
+      sections: [
+        section('Capacity estimate', { Used: used, 'Median growth/day': growth, '% allocated': share, 'Reported allocation · ETA': end, 'Report date': dateAgo(1) }),
+        siteLive(name, i),
+      ],
+    })),
 
   drives: () => [
     usage('grady.archie@contoso.com', '972.8 GB · 95%', 'Quota', '1.0 TB', 0, 'near', driveLive(0, '972.8 GB', 'Critical')),

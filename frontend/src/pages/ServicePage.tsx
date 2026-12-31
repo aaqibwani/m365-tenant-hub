@@ -12,8 +12,7 @@ import { ChartSection } from '../components/Charts';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { listButton, useDrawerRoute } from '../components/DetailDrawer';
 import { DetailPanel } from '../components/DetailPanel';
-import { FindingPanel, findingLists } from '../components/FindingPanel';
-import { GraphEvidence } from '../components/GraphEvidence';
+import { FindingPanel, findingLists, insightAction } from '../components/FindingPanel';
 import { HealthBoard } from '../components/HealthBoard';
 import { serviceStatus } from '../components/Posture';
 import {
@@ -90,6 +89,11 @@ function ServiceMetrics({ snapshot, openKey, onOpenList }: {
   const hasActivity = metrics.some((k) => k.activityCounts);
   const findings = findingLists(snapshot);
 
+  const withAction = (k: Kpi): Kpi => {
+    const action = insightAction(snapshot, (kpi) => kpi.label === k.label);
+    return action && !k.hint.includes(action) ? { ...k, hint: `${k.hint}\nAction: ${action}` } : k;
+  };
+
   const openFor = (k: Kpi): OpenList | undefined => {
     if (!((metricWindowValue(k, days) ?? 0) > 0)) return undefined;
     const key = k.listKey ? (k.activityCounts ? listKeyForDays(k.listKey, days) : k.listKey) : findings.get(k.label)?.key;
@@ -140,7 +144,7 @@ function ServiceMetrics({ snapshot, openKey, onOpenList }: {
               k={
                 k.activityCounts
                   ? { ...k, value: String(k.activityCounts[days]), statusText: `${days} days` }
-                  : k
+                  : withAction(k)
               }
               pie={piesByLabel.get(k.label)}
               open={openFor(k)}
@@ -225,12 +229,8 @@ export default function ServicePage() {
   const pageReady =
     !!snapshot && !snapshot.error && !snapshot.notImplemented && !waiting;
   const chartCount = snapshot?.charts?.length ?? 0;
-  const findingCount = snapshot?.findings?.length ?? 0;
   const tableCount = snapshot?.tables?.length ?? 0;
-  const chartGraphSplit = pageReady && chartCount === 1 && findingCount > 0;
-  const chartTableSplit = pageReady && chartCount === 1 && findingCount === 0 && tableCount === 1;
-  const graphTableSplit = pageReady && findingCount > 0 && tableCount === 1 && !chartGraphSplit;
-  const graphEvidenceInSplit = chartGraphSplit || graphTableSplit;
+  const chartTableSplit = pageReady && chartCount === 1 && tableCount === 1;
   const consentUrl = safeConsentUrl(me.data?.consentUrl);
   const status = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
@@ -320,12 +320,7 @@ export default function ServicePage() {
       {!q.error && pageReady && (
         <>
           <ServiceMetrics key={svc.key} snapshot={snapshot} openKey={panel} onOpenList={(listKey) => drawer.open('panel', listKey)} />
-          {chartGraphSplit ? (
-            <div className="service-insights-split" aria-label="Visual and graph insights">
-              <ChartSection charts={snapshot.charts} />
-              <GraphEvidence snapshots={[snapshot]} />
-            </div>
-          ) : chartTableSplit ? (
+          {chartTableSplit ? (
             <div className="service-insights-split" aria-label="Visual insights and details">
               <ChartSection charts={snapshot.charts} />
               <DataTable t={snapshot.tables[0]} />
@@ -337,21 +332,12 @@ export default function ServicePage() {
       )}
 
       {!q.error && svc.key === 'defender' && snapshot?.deliveryLookup && <DeliveryLookup />}
-      {!q.error && snapshot && graphTableSplit && (
-        <div className="service-insights-split" aria-label="Graph insights and details">
-          <GraphEvidence snapshots={[snapshot]} />
-          <DataTable t={snapshot.tables[0]} />
-        </div>
-      )}
-      {!q.error && snapshot && findingCount > 0 && !graphEvidenceInSplit && (
-        <GraphEvidence snapshots={[snapshot]} />
-      )}
 
       {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (
         <HealthBoard healthItems={snapshot.healthItems} tables={snapshot.tables} collectedAt={snapshot.collectedAt} />
       )}
 
-      {pageReady && svc.key !== 'health' && tableCount > 0 && !chartTableSplit && !graphTableSplit && (
+      {pageReady && svc.key !== 'health' && tableCount > 0 && !chartTableSplit && (
         <section className="section-block">
           <div className="section-heading">
             <div>
@@ -376,6 +362,7 @@ export default function ServicePage() {
         <DetailPanel
           service={svc.key}
           listKey={panel}
+          action={snapshot && insightAction(snapshot, (k) => k.listKey === panel)}
           itemRef={drawer.params.get('item')}
           snapshotAt={snapshot?.collectedAt || undefined}
           pageLoading={q.isLoading}

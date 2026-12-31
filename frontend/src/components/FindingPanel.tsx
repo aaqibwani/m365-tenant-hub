@@ -1,13 +1,12 @@
-import type { ServiceSnapshot } from '@hub/shared';
+import type { Kpi, ServiceSnapshot } from '@hub/shared';
 import { StatePanel } from '../components';
 import { DetailDrawer } from './DetailDrawer';
-import { UnknownList } from './DetailPanel';
+import { ActionBox, UnknownList } from './DetailPanel';
 
-// Findings whose table starts with exactly the rows that their KPI counts. I07 is left out
-// because its table also has operating systems that did not drop. I06 and I14 have item lists.
-const LISTED_FINDINGS = new Set(['I02', 'I26']);
+// Findings whose table starts with exactly the rows that their KPI counts. I06 and I14 have item lists.
+const LISTED_FINDINGS = new Set(['I02', 'I07', 'I26']);
 
-interface FindingList { key: string; title: string; columns: string[]; rows: string[][]; asOf?: string }
+interface FindingList { key: string; title: string; columns: string[]; rows: string[][]; asOf?: string; action: string }
 
 /** Lists behind finding KPIs, by KPI label. A table with fewer rows than the count is not offered. */
 export function findingLists(snapshot: ServiceSnapshot): Map<string, FindingList> {
@@ -17,11 +16,15 @@ export function findingLists(snapshot: ServiceSnapshot): Map<string, FindingList
     const table = tables[0];
     if (!LISTED_FINDINGS.has(evidence.id) || !table || !Number.isSafeInteger(count) || count < 1 || table.rows.length < count) continue;
     lists.set(kpis[0].label, {
-      key: `finding-${evidence.id}`, title: kpis[0].label, columns: table.columns, rows: table.rows.slice(0, count), asOf: evidence.asOf,
+      key: `finding-${evidence.id}`, title: kpis[0].label, columns: table.columns, rows: table.rows.slice(0, count), asOf: evidence.asOf, action: evidence.action,
     });
   }
   return lists;
 }
+
+/** The recommended action of the insight whose main KPI matches. */
+export const insightAction = (snapshot: ServiceSnapshot, matches: (k: Kpi) => boolean): string | undefined =>
+  snapshot.findings?.find(({ kpis }) => kpis[0] && matches(kpis[0]))?.evidence.action;
 
 export function FindingPanel({ snapshot, panel, loading, onClose, returnFocus }: {
   snapshot?: ServiceSnapshot; panel: string; loading: boolean; onClose: () => void; returnFocus: () => HTMLElement | null | undefined;
@@ -38,18 +41,21 @@ export function FindingPanel({ snapshot, panel, loading, onClose, returnFocus }:
     >
       {!list ? <StatePanel state="loading" /> : (
         <>
+          <ActionBox text={list.action} />
           <p className="caption detail-total">{list.rows.length.toLocaleString()} total</p>
           {list.rows.map((row, i) => (
             <section key={i} className="detail-section">
               <h3 className="detail-row-title">{row[0]}</h3>
-              <dl className="detail-meta-grid">
-                {list.columns.slice(1).map((column, c) => (
-                  <div key={column}>
-                    <dt>{column}</dt>
-                    <dd>{row[c + 1]}</dd>
-                  </div>
-                ))}
-              </dl>
+              {list.columns.length > 1 && (
+                <dl className="detail-meta-grid">
+                  {list.columns.slice(1).map((column, c) => (
+                    <div key={column}>
+                      <dt>{column}</dt>
+                      <dd>{row[c + 1]}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </section>
           ))}
         </>

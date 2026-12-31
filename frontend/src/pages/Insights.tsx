@@ -65,8 +65,12 @@ export default function Insights() {
     for (const snap of q.data.services) {
       if (snap.error || snap.notImplemented) continue;
 
+      // An insight and its main KPI card say the same thing, so list it once and link to the card.
+      const insightCards = new Set<string>();
       for (const f of snap.findings ?? []) {
         const ev = f.evidence;
+        const card = f.kpis[0]?.label;
+        if (card) insightCards.add(card);
         list.push({
           id: `finding:${snap.service}:${ev.id}`,
           kind: 'Graph insight',
@@ -76,7 +80,7 @@ export default function Insights() {
           action: ev.action,
           meta: `${ev.state} · Confidence: ${ev.confidence} · ${ev.coverage}`,
           services: [snap.service],
-          path: `/${snap.service}`,
+          path: card ? `/${snap.service}#${kpiAnchorId(card)}` : `/${snap.service}`,
         });
       }
 
@@ -95,7 +99,7 @@ export default function Insights() {
       }
 
       for (const k of snap.kpis) {
-        if (k.status !== 'cr' && k.status !== 'wn') continue;
+        if ((k.status !== 'cr' && k.status !== 'wn') || insightCards.has(k.label)) continue;
         list.push({
           id: `kpi:${snap.service}:${k.label}`,
           kind: 'Indicator',

@@ -1,13 +1,14 @@
-import type { ChartTone, InsightResult, ServiceChart } from '@hub/shared';
+import type { ChartTone, InsightResult, Kpi, ServiceChart } from '@hub/shared';
 import type { Graph } from '../graph';
 import { kpi, na, safe } from '../collectors/kit';
+import { INSIGHT_KPIS } from './evidence';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const DAY = 86_400_000;
 const BUCKET = 15 * 60_000;
 const MIN_DEVICES = 30;
 const title = 'Intune compliance regression';
-const label = 'OS versions with compliance drops';
+const [label, blockedLabel] = INSIGHT_KPIS.I07;
 const rule = 'At least 10 percentage points down, with 30+ eligible devices in both snapshots.';
 
 interface Device {
@@ -67,20 +68,37 @@ function aggregate(devices: Device[], tid: string, now: number) {
   return { groups, noncompliant, stale, unknown, ungrouped, eligible };
 }
 
-async function blockContext(tid: string, ids: Set<string>, now: number) {
-  if (!ids.size) return 'Conditional Access device match unavailable: no Entra device IDs.';
+/** `matched` is only set when the count can be trusted. */
+interface BlockContext { text: string; matched?: number; building?: true }
+
+async function blockContext(tid: string, ids: Set<string>, now: number): Promise<BlockContext> {
+  if (!ids.size) return { text: 'Conditional Access device match unavailable: no Entra device IDs.' };
   const end = Math.floor(now / BUCKET) * BUCKET;
   const buckets = await safe(() => readPoints<string[]>(tid, 'blocks', end - DAY, end));
   if (!buckets?.length || buckets[buckets.length - 1].at < end - 5 * BUCKET) {
-    return 'Conditional Access device match unavailable.';
+    return { text: 'Conditional Access device match unavailable.' };
   }
   const matched = new Set<string>();
   for (const { data } of buckets) {
     for (const id of data) if (ids.has(id)) matched.add(id);
   }
   const coverage = `${buckets.length}/96 quarters in the last 24h`;
-  if (!matched.size && buckets.length < 96) return `No confirmed Conditional Access match; partial coverage (${coverage}).`;
-  return `Observed Conditional Access failures matched ${matched.size}/${ids.size} identifiable noncompliant devices (${coverage}).`;
+  if (!matched.size && buckets.length < 96) return { text: `No confirmed Conditional Access match; partial coverage (${coverage}).`, building: true };
+  return {
+    text: `Observed Conditional Access failures matched ${matched.size}/${ids.size} identifiable noncompliant devices (${coverage}).`,
+    matched: matched.size,
+  };
+}
+
+function blockedKpi(context: BlockContext | undefined, eligible: number): Kpi {
+  if (!context) {
+    return eligible ? kpi(blockedLabel, 0, 'ok', 'None', 'No non-compliant devices synced in the last 24 hours.')
+      : na(blockedLabel, 'No devices with a known compliance state synced in the last 24 hours.');
+  }
+  if (context.matched === undefined) {
+    return kpi(blockedLabel, 'n/a', 'in', context.building ? 'Building history' : 'Unavailable', context.text);
+  }
+  return kpi(blockedLabel, context.matched, context.matched ? 'wn' : 'ok', context.matched ? '24 hours' : 'None', context.text);
 }
 
 async function auditContext(g: Graph, start: number, now: number) {
@@ -107,7 +125,7 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
     return {
       evidence: { id: 'I07', title, state: 'unavailable', confidence: 'unknown', status: 'in',
         coverage: 'Managed devices unavailable', action, detail: 'Could not collect a complete device inventory.' },
-      kpis: [na(label, action)], tables: [],
+      kpis: INSIGHT_KPIS.I07.map((name) => na(name, action)), tables: [],
     };
   }
 
@@ -130,7 +148,8 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
       >= prior.eligible * current.eligible;
     comparisons.push({ prior, current, drop, delta: rate(current) - rate(prior) });
   }
-  comparisons.sort((a, b) => a.delta - b.delta);
+  // Drops first, so the top rows are exactly the ones that the KPI counts.
+  comparisons.sort((a, b) => Number(b.drop) - Number(a.drop) || a.delta - b.delta);
   const drops = comparisons.filter(c => c.drop).length;
   const ready = comparisons.length > 0;
   const cohorts = [...groups.values()];
@@ -239,14 +258,14 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
   return {
     evidence: {
       id: 'I07', title, state, status, asOf: new Date(now).toISOString(), coverage, action,
-      confidence: ready ? 'medium' : 'unknown', detail, deviceContext: context, auditContext: changes,
+      confidence: ready ? 'medium' : 'unknown', detail, deviceContext: context?.text, auditContext: changes,
     },
-    kpis: [ready ? kpi(label, drops, status, drops ? 'Review' : 'No regression', rule) : na(label, action)],
+    kpis: [ready ? kpi(label, drops, status, drops ? 'Review' : 'No regression', rule) : na(label, detail), blockedKpi(context, eligible)],
     charts,
     tables: ready ? [{
       title: 'Fresh device compliance by OS version',
       columns: ['OS', 'Version', 'Previous eligible', 'Eligible', 'Previous', 'Current', 'Change', 'Regression'],
-      rows: comparisons.slice(0, 8).map(({ prior, current, delta, drop }) => [
+      rows: comparisons.slice(0, Math.max(8, drops)).map(({ prior, current, delta, drop }) => [
         current.os, current.version, String(prior.eligible), String(current.eligible),
         `${rate(prior).toFixed(1)}%`, `${rate(current).toFixed(1)}%`, `${delta.toFixed(1)} pp`, drop ? 'Yes' : 'No',
       ]),

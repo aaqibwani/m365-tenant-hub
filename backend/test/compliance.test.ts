@@ -133,11 +133,14 @@ describe('I07 Intune compliance', () => {
     list.mockResolvedValueOnce(current);
     const result = await compliance(g, tid, false, now);
     expect(result.evidence.deviceContext).toContain('matched 1/2');
+    expect(result.kpis[1]).toMatchObject({ value: '1', status: 'wn' });
     expect(JSON.stringify(result)).not.toContain('ENTRA-');
     expect(JSON.stringify(result)).not.toContain(match);
     await savePoints(tid, 'blocks', [{ at: now - quarter, data: [] }, { at: now - 2 * quarter, data: [] }]);
     list.mockResolvedValueOnce(current);
-    expect((await compliance(g, tid, false, now)).evidence.deviceContext).toContain('partial coverage');
+    const partial = await compliance(g, tid, false, now);
+    expect(partial.evidence.deviceContext).toContain('partial coverage');
+    expect(partial.kpis[1]).toMatchObject({ value: 'n/a', statusText: 'Building history' });
     list.mockResolvedValueOnce(current);
     expect((await compliance(g, tid, false, now + 8 * quarter)).evidence.deviceContext).toContain('match unavailable');
   });

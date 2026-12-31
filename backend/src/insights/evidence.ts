@@ -1,4 +1,5 @@
 import type { InsightEvidence, InsightResult, ServiceSnapshot } from '@hub/shared';
+import { na } from '../collectors/kit';
 import { cfg } from '../config';
 
 type Id = InsightEvidence['id'];
@@ -9,6 +10,29 @@ const titles: Record<Id, string> = {
   I14: 'Mailbox capacity forecast',
   I26: 'Group-connected site ownership',
 };
+
+/** KPI cards that each insight owns, main card first. They stay on the page when there is no result. */
+export const INSIGHT_KPIS = {
+  I02: ['Sign-in failure clusters, last hour'],
+  I06: ['Sites reaching allocation within 30 days', 'Storage added, 14 days'],
+  I07: ['OS versions with compliance drops', 'Non-compliant devices blocked by Conditional Access'],
+  I14: ['Mailboxes reaching a limit within 30 days'],
+  I26: ['Group sites without an owner'],
+} as const satisfies Record<Id, readonly string[]>;
+
+const STATE_TEXT: Record<InsightEvidence['state'], string> = {
+  ready: 'No data', warming: 'Building history', incomplete: 'Incomplete', delayed: 'Delayed', unavailable: 'Unavailable',
+};
+
+/** A missing card could look like "no problem", so say why there is no number instead. */
+function withCards(result: InsightResult): InsightResult {
+  const { id, state, detail } = result.evidence;
+  const kpis = result.kpis.length ? result.kpis : INSIGHT_KPIS[id].map((label) => na(label, detail));
+  return {
+    ...result,
+    kpis: kpis.map((k) => (k.value === 'n/a' && k.statusText === 'No data' ? { ...k, statusText: STATE_TEXT[state] } : k)),
+  };
+}
 
 export function unavailable(id: Id, action: string, incomplete = false): InsightResult {
   return {
@@ -58,18 +82,18 @@ export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): Ser
   if (!s.findings?.length) return s;
   const findings = s.findings.map((result): InsightResult => {
     const { evidence } = result;
-    if (!evidence.asOf && evidence.status === 'in' && !result.tables.length) return result;
+    if (!evidence.asOf && evidence.status === 'in' && !result.tables.length) return withCards(result);
     const age = now - Date.parse(evidence.asOf ?? '');
     const maxAge = ['I06', 'I14'].includes(evidence.id) ? 7 * 24 * 3600_000 : Math.max(90, 2 * cfg.COLLECT_MINUTES) * 60_000;
     if (freshSnapshot(s, now) && age >= 0 && age <= maxAge) {
-      return result;
+      return withCards(result);
     }
-    return {
+    return withCards({
       evidence: { ...evidence, state: 'delayed', status: 'in', confidence: 'unknown',
         deviceContext: undefined, auditContext: undefined,
         detail: 'The latest observation is out of date.', action: 'Check the source refresh before acting.' },
       kpis: [], tables: [], charts: [],
-    };
+    });
   });
   const findingCharts = findings.flatMap((f) => f.charts ?? []);
   const serviceCharts = s.charts ?? [];

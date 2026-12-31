@@ -16,6 +16,8 @@ const retry = (count: number, error: Error) => count < 1 && !(error instanceof A
 interface PanelProps {
   service: ServiceKey;
   listKey: string;
+  /** What to do about the items, when an insight counts them. */
+  action?: string;
   itemRef: string | null;
   /** Collection time of the page behind the panel, once loaded. */
   snapshotAt?: string;
@@ -39,6 +41,15 @@ export function UnknownList({ onClose, returnFocus }: Pick<PanelProps, 'onClose'
     <DetailDrawer title="List not found" view="unknown" onClose={onClose} returnFocus={returnFocus}>
       <StatePanel state="empty" title="This list does not exist" description="Check the link, or close this panel and open the list from its count." />
     </DetailDrawer>
+  );
+}
+
+export function ActionBox({ text }: { text: string }) {
+  return (
+    <div className="detail-action">
+      <h3>Action</h3>
+      <p>{text}</p>
+    </div>
   );
 }
 
@@ -66,7 +77,7 @@ export function ItemTable({ columns, items, onOpen }: { columns: readonly string
 }
 
 function KnownPanel({
-  service, listKey, itemRef, snapshotAt, pageLoading, onOpenItem, onBack, onClose, returnFocus,
+  service, listKey, action, itemRef, snapshotAt, pageLoading, onOpenItem, onBack, onClose, returnFocus,
 }: PanelProps & { listKey: DetailListKey }) {
   const qc = useQueryClient();
   const [input, setInput] = useState('');
@@ -167,6 +178,7 @@ function KnownPanel({
       )}
       {available && !list.error && (
         <div ref={listRef} aria-busy={list.isPlaceholderData}>
+          {action && <ActionBox text={action} />}
           {data.state === 'stale' && <p className="detail-notice">{data.reason}</p>}
           {data.truncated && (
             <p className="detail-notice">Not all {data.total.toLocaleString()} items are stored. Search covers only the stored ones.</p>
