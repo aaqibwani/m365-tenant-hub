@@ -3,8 +3,8 @@ import { StatePanel } from '../components';
 import { DetailDrawer } from './DetailDrawer';
 import { ActionBox, UnknownList } from './DetailPanel';
 
-// Findings whose table starts with exactly the rows that their KPI counts. I06 and I14 have item lists.
-const LISTED_FINDINGS = new Set(['I02', 'I07', 'I26']);
+// Findings whose table starts with exactly the rows that their KPI counts. I06, I14 and I26 have item lists.
+const LISTED_FINDINGS = new Set(['I02', 'I07']);
 
 interface FindingList { key: string; title: string; columns: string[]; rows: string[][]; asOf?: string; action: string }
 
@@ -22,9 +22,9 @@ export function findingLists(snapshot: ServiceSnapshot): Map<string, FindingList
   return lists;
 }
 
-/** The recommended action of the insight whose main KPI matches. */
+/** The recommended action of the matching KPI, or of the insight whose main KPI matches. */
 export const insightAction = (snapshot: ServiceSnapshot, matches: (k: Kpi) => boolean): string | undefined =>
-  snapshot.findings?.find(({ kpis }) => kpis[0] && matches(kpis[0]))?.evidence.action;
+  snapshot.kpis.find(matches)?.action ?? snapshot.findings?.find(({ kpis }) => kpis[0] && matches(kpis[0]))?.evidence.action;
 
 export function FindingPanel({ snapshot, panel, loading, onClose, returnFocus }: {
   snapshot?: ServiceSnapshot; panel: string; loading: boolean; onClose: () => void; returnFocus: () => HTMLElement | null | undefined;

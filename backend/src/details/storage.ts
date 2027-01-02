@@ -12,7 +12,7 @@ const size = (b: number) => (!Number.isFinite(b) || b < 0 ? 'Unknown' : b >= 102
 const percent = (r: UsageRow) => (Number.isFinite(r.used) && r.quota > 0 ? `${Math.round((r.used / r.quota) * 100)}%` : '');
 
 /** A readable name for a site URL: its last path segment, or the host for a root site. */
-function siteTitle(url: string): { title: string; subtitle?: string } {
+export function siteTitle(url: string): { title: string; subtitle?: string } {
   const link = portalLink(url);
   if (!link) return { title: text(url) || 'Unknown site' };
   const { hostname, pathname } = new URL(link);
@@ -55,9 +55,9 @@ export function usageList(source: keyof typeof NOUN, rows: UsageRow[], tags: str
 }
 
 /** A mailbox or site at a capacity threshold, or estimated to reach one soon. */
-export interface CapacityRow { id: string; label: string; used: string; end: string; fields: { label: string; value: string }[]; live?: string }
+export interface CapacityRow { id: string; label: string; used: string; end: string; fields: { label: string; value: string }[]; live?: string; tags?: string[] }
 
-export function capacityList(source: 'mailbox-capacity' | 'site-growth', rows: CapacityRow[]): StoredList {
+export function capacityList(source: 'mailbox-capacity' | 'site-growth', rows: CapacityRow[], tags: string[] = ['review']): StoredList {
   const items = rows.map((r): StoredItem => {
     const link = source === 'site-growth' ? portalLink(r.label) : undefined;
     return {
@@ -65,12 +65,32 @@ export function capacityList(source: 'mailbox-capacity' | 'site-growth', rows: C
       ...(r.live ? { live: r.live } : {}),
       ...(source === 'mailbox-capacity' ? { title: text(r.label) } : link ? siteTitle(link) : { title: 'Unnamed site', subtitle: text(r.id) }),
       ...(link ? { link } : {}),
-      tags: ['review'],
+      tags: r.tags ?? ['review'],
       cells: [r.used, r.end],
       sections: [{ title: 'Capacity estimate', state: 'ready', fields: r.fields }],
     };
   });
-  return buildList(source, items, ['review']);
+  return buildList(source, items, tags);
+}
+
+export interface OwnerlessSite { id: string; url: string; group?: string }
+
+/** Microsoft 365 group sites whose group has no user as an owner. */
+export function ownerlessSites(sites: OwnerlessSite[]): StoredList {
+  const items = sites.map((s): StoredItem => {
+    const link = portalLink(s.url);
+    const group = text(s.group) || 'Unnamed group';
+    return {
+      id: s.id, live: s.id, ...siteTitle(s.url), ...(link ? { link } : {}), tags: ['all'], cells: [group],
+      sections: [{
+        title: 'Ownership', state: 'ready', fields: [
+          { label: 'Connected group', value: group },
+          { label: 'User owners', value: 'None' },
+        ],
+      }],
+    };
+  });
+  return buildList('ownerless-sites', items.sort((a, b) => a.title.localeCompare(b.title)), ['all']);
 }
 
 export interface SiteRecord { id: string; url?: string; last?: number; live: boolean; tags: string[] }

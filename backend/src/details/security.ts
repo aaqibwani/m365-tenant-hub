@@ -25,19 +25,32 @@ function severityItem(row: any, i: number, noun: string, tags: string[], link: u
   };
 }
 
-export const incidentList = (open: any[]): StoredList => buildList(
+/**
+ * At the limit, the total of a narrower list is a minimum too. When nothing was found, the KPI is
+ * n/a, so the list has no total and cannot open as an empty, complete-looking list.
+ */
+function queueList(source: 'incidents' | 'mail-alerts' | 'dlp-alerts', items: StoredItem[], tags: string[], notes: StoredList['notes'], truncated: boolean): StoredList {
+  const list = buildList(source, items, tags, { notes });
+  if (truncated) for (const tag of tags) if (!list.totals[tag]) delete list.totals[tag];
+  return list;
+}
+
+/** `unassigned` has the rows that the unassigned card counts. Without it, that card has no list. */
+export const incidentList = (open: any[], notes: StoredList['notes'] = [], truncated = false, unassigned?: Set<any>): StoredList => queueList(
   'incidents',
-  open.map((row, i) => severityItem(row, i, 'incident', row.severity === 'high' ? ['all', 'high'] : ['all'], row.incidentWebUrl)).sort(newestFirst),
-  ['all', 'high'],
+  open.map((row, i) => severityItem(row, i, 'incident',
+    ['all', ...(row.severity === 'high' ? ['high'] : []), ...(unassigned?.has(row) ? ['unassigned'] : [])], row.incidentWebUrl)).sort(newestFirst),
+  ['all', 'high', ...(unassigned ? ['unassigned'] : [])], notes, truncated,
 );
 
 export const alertList = (
-  source: 'mail-alerts' | 'dlp-alerts', open: any[], notes: StoredList['notes'], isStale?: (row: any) => boolean,
-): StoredList => buildList(
+  source: 'mail-alerts' | 'dlp-alerts', open: any[], notes: StoredList['notes'], truncated: boolean,
+  isStale?: (row: any) => boolean, unassigned?: Set<any>,
+): StoredList => queueList(
   source,
-  open.map((row, i) => severityItem(row, i, 'alert', isStale?.(row) ? ['all', 'stale'] : ['all'], row.alertWebUrl)).sort(newestFirst),
-  isStale ? ['all', 'stale'] : ['all'],
-  { notes },
+  open.map((row, i) => severityItem(row, i, 'alert',
+    ['all', ...(isStale?.(row) ? ['stale'] : []), ...(unassigned?.has(row) ? ['unassigned'] : [])], row.alertWebUrl)).sort(newestFirst),
+  ['all', ...(isStale ? ['stale'] : []), ...(unassigned ? ['unassigned'] : [])], notes, truncated,
 );
 
 export const caseList = (active: any[], isOld: (row: any) => boolean): StoredList => buildList(
@@ -73,6 +86,36 @@ export const QUARANTINE_QUERY = `EmailEvents
 | order by Timestamp desc
 | take ${QUARANTINE_MAX}`;
 
+const stamp = (value: string) => `${day(value)} ${/T(\d{2}:\d{2})/.exec(value)?.[1] ?? ''}`.trim();
+
+export const INBOX_MAX = 5000;
+const exposed = z.object({
+  Timestamp: z.string(), NetworkMessageId: z.string().nullish(), SenderFromAddress: z.string().nullish(),
+  RecipientEmailAddress: z.string().nullish(), Subject: z.string().nullish(), ThreatTypes: z.string().nullish(), Location: z.string().nullish(),
+});
+
+/** One item per message and recipient. Like the quarantine list, this source needs Hub.TraceReader. */
+export function inboxList(raw: unknown[], counted: number): StoredList {
+  const rows = exposed.array().max(INBOX_MAX).parse(raw);
+  const items = rows.map((m, i): StoredItem => ({
+    id: `${text(m.NetworkMessageId) || `row-${i}`}:${text(m.RecipientEmailAddress)}`,
+    title: text(m.Subject) || 'No subject',
+    subtitle: `${text(m.SenderFromAddress) || 'Unknown sender'} to ${text(m.RecipientEmailAddress) || 'unknown recipient'}`,
+    tags: ['all'],
+    cells: [text(m.ThreatTypes) || 'Unknown', day(m.Timestamp)],
+    sections: [{
+      title: 'Message', state: 'ready', fields: [
+        { label: 'From', value: text(m.SenderFromAddress) || 'Unknown' },
+        { label: 'To', value: text(m.RecipientEmailAddress) || 'Unknown' },
+        { label: 'Received (UTC)', value: stamp(m.Timestamp) },
+        { label: 'Threat', value: text(m.ThreatTypes) || 'Unknown' },
+        { label: 'Last recorded location', value: text(m.Location) || 'Unknown' },
+      ],
+    }],
+  }));
+  return buildList('inbox-threats', items, ['all'], rows.length < INBOX_MAX ? {} : { totals: { all: Math.max(counted, rows.length) } });
+}
+
 const quarantined = z.object({
   Timestamp: z.string(), NetworkMessageId: z.string().nullish(), SenderFromAddress: z.string().nullish(),
   RecipientEmailAddress: z.string().nullish(), Subject: z.string().nullish(), ThreatTypes: z.string().nullish(), EmailDirection: z.string().nullish(),
@@ -81,7 +124,6 @@ const quarantined = z.object({
 /** Sender, recipient and subject are stored here only, and this source needs Hub.TraceReader. */
 export function quarantineList(raw: unknown[], total: number): StoredList {
   const rows = quarantined.array().max(QUARANTINE_MAX).parse(raw);
-  const stamp = (value: string) => `${day(value)} ${/T(\d{2}:\d{2})/.exec(value)?.[1] ?? ''}`.trim();
   const items = rows.map((m, i): StoredItem => ({
     id: `${text(m.NetworkMessageId) || `row-${i}`}:${text(m.RecipientEmailAddress)}`,
     title: text(m.Subject) || 'No subject',

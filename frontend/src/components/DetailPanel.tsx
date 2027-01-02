@@ -1,6 +1,6 @@
 import {
   DETAIL_MAX_SEARCH, DETAIL_PAGE_SIZE, detailList, isDetailListKey,
-  type DetailListItem, type DetailListKey, type DetailSection, type ServiceKey,
+  type DetailListItem, type DetailListKey, type DetailListQuery, type DetailSection, type ServiceKey,
 } from '@hub/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Search } from 'lucide-react';
@@ -18,6 +18,8 @@ interface PanelProps {
   listKey: string;
   /** What to do about the items, when an insight counts them. */
   action?: string;
+  /** Says that the count does not warn yet. */
+  calibration?: string;
   itemRef: string | null;
   /** Collection time of the page behind the panel, once loaded. */
   snapshotAt?: string;
@@ -77,19 +79,19 @@ export function ItemTable({ columns, items, onOpen }: { columns: readonly string
 }
 
 function KnownPanel({
-  service, listKey, action, itemRef, snapshotAt, pageLoading, onOpenItem, onBack, onClose, returnFocus,
+  service, listKey, action, calibration, itemRef, snapshotAt, pageLoading, onOpenItem, onBack, onClose, returnFocus,
 }: PanelProps & { listKey: DetailListKey }) {
   const qc = useQueryClient();
   const [input, setInput] = useState('');
   // One value, so a new search and its first page are requested together.
-  const [query, setQuery] = useState({ page: 1, search: '' });
+  const [query, setQuery] = useState<DetailListQuery>({ page: 1, search: '' });
   const listRef = useRef<HTMLDivElement>(null);
   const lastItem = useRef(itemRef);
   if (itemRef) lastItem.current = itemRef;
 
   useEffect(() => {
     const search = input.trim();
-    const timer = setTimeout(() => setQuery((q) => (q.search === search ? q : { page: 1, search })), 250);
+    const timer = setTimeout(() => setQuery((q) => (q.search === search ? q : { ...q, page: 1, search })), 250);
     return () => clearTimeout(timer);
   }, [input]);
 
@@ -154,6 +156,7 @@ function KnownPanel({
   }
 
   const data = list.data;
+  const filtered = !!query.search || query.platform !== undefined;
   const available = data && data.state !== 'unavailable';
   const pageTo = (page: number) => {
     if (!data || list.isPlaceholderData || page < 1 || page > data.pages) return;
@@ -178,6 +181,7 @@ function KnownPanel({
       )}
       {available && !list.error && (
         <div ref={listRef} aria-busy={list.isPlaceholderData}>
+          {calibration && <p className="detail-notice">{calibration}</p>}
           {action && <ActionBox text={action} />}
           {data.state === 'stale' && <p className="detail-notice">{data.reason}</p>}
           {data.truncated && (
@@ -202,14 +206,29 @@ function KnownPanel({
               />
             </label>
             <span className="caption" role="status">
-              {query.search ? `${data.matches.toLocaleString()} of ${data.total.toLocaleString()} match` : `${data.total.toLocaleString()} total`}
+              {filtered ? `${data.matches.toLocaleString()} of ${data.total.toLocaleString()} match` : `${data.total.toLocaleString()} total`}
             </span>
           </div>
+          {data.platforms && (data.platforms.length > 1 || query.platform !== undefined) && (
+            <div className="filter-chips detail-filter" role="group" aria-label="Filter by platform">
+              {[undefined, ...data.platforms.map((p) => p.platform)].map((platform) => (
+                <button
+                  key={platform ?? ''}
+                  type="button"
+                  className={`filter-chip${query.platform === platform ? ' active' : ''}`}
+                  aria-pressed={query.platform === platform}
+                  onClick={() => setQuery((q) => ({ ...q, page: 1, platform }))}
+                >
+                  {platform === undefined ? 'All platforms' : `${platform} (${data.platforms!.find((p) => p.platform === platform)!.count.toLocaleString()})`}
+                </button>
+              ))}
+            </div>
+          )}
           {data.items.length === 0 ? (
             <StatePanel
               state="empty"
-              title={query.search ? 'No matches' : 'Nothing on this list'}
-              description={query.search ? 'Try another search.' : 'The latest collection found no items.'}
+              title={filtered ? 'No matches' : 'Nothing on this list'}
+              description={filtered ? 'Try another search or platform.' : 'The latest collection found no items.'}
             />
           ) : (
             <ItemTable columns={columns} items={data.items} onOpen={onOpenItem} />

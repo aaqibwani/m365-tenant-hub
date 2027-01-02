@@ -2,14 +2,21 @@ import {
   detailList,
   type AuditHours,
   type AuditLogsPayload,
+  type CapacityInput,
+  type ChangeInput,
+  type ChangeRecord,
+  type ChangesView,
   type DeliveryInput,
   type DeliveryResult,
   type DetailListKey,
   type DetailListPage,
+  type DetailListQuery,
   type EntityDetail,
+  type ExchangeConfiguration,
   type OverviewPayload,
   type ServiceKey,
   type ServiceSnapshot,
+  type StorageView,
 } from '@hub/shared';
 import { api } from '../api';
 
@@ -21,8 +28,13 @@ export interface DashboardClient {
   refreshService(key: ServiceKey): Promise<void>;
   getAuditLogs(hours: AuditHours, refresh?: boolean): Promise<AuditLogsPayload>;
   lookupDelivery(input: DeliveryInput): Promise<DeliveryResult>;
-  getDetailList(key: DetailListKey, query: { page: number; search: string }): Promise<DetailListPage>;
+  getDetailList(key: DetailListKey, query: DetailListQuery): Promise<DetailListPage>;
   getDetailItem(key: DetailListKey, ref: string): Promise<EntityDetail>;
+  getChanges(): Promise<ChangesView>;
+  saveChange(messageId: string, input: ChangeInput): Promise<ChangeRecord>;
+  getStorage(): Promise<StorageView>;
+  getExchangeConfiguration(): Promise<ExchangeConfiguration>;
+  saveCapacity(input: CapacityInput): Promise<NonNullable<StorageView['capacity']>>;
 }
 
 const DEMO_STORAGE_KEY = 'm365-hub-demo-mode';
@@ -95,6 +107,16 @@ const liveClient: DashboardClient = {
 
   getDetailItem: (key, ref) =>
     api<EntityDetail>(`/services/${detailList(key).service}/lists/${key}/item`, 'POST', { ref }),
+
+  getChanges: () => api('/services/health/changes'),
+
+  saveChange: (messageId, input) => api(`/services/health/changes/${encodeURIComponent(messageId)}`, 'POST', input),
+
+  getStorage: () => api('/services/sharepoint/storage-capacity'),
+
+  getExchangeConfiguration: () => api('/services/exchange/configuration'),
+
+  saveCapacity: (input) => api('/services/sharepoint/storage-capacity', 'POST', input),
 };
 
 let demoClientPromise: Promise<DashboardClient> | undefined;
@@ -126,6 +148,16 @@ export const dashboardClient: DashboardClient = {
   getDetailList: async (key, query) => (await getClient()).getDetailList(key, query),
 
   getDetailItem: async (key, ref) => (await getClient()).getDetailItem(key, ref),
+
+  getChanges: async () => (await getClient()).getChanges(),
+
+  saveChange: async (messageId, input) => (await getClient()).saveChange(messageId, input),
+
+  getStorage: async () => (await getClient()).getStorage(),
+
+  getExchangeConfiguration: async () => (await getClient()).getExchangeConfiguration(),
+
+  saveCapacity: async (input) => (await getClient()).saveCapacity(input),
 };
 
 // This endpoint always uses the authenticated backend.

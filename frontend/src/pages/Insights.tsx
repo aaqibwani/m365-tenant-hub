@@ -1,4 +1,4 @@
-import { SERVICES, type ServiceKey, type Status } from '@hub/shared';
+import { SERVICES, coveredByKpi, findingsCoverage, type ServiceKey, type Status } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -85,6 +85,8 @@ export default function Insights() {
       }
 
       for (const p of snap.posture ?? []) {
+        // The KPI below lists the same problem.
+        if (coveredByKpi(p, snap)) continue;
         list.push({
           id: `posture:${snap.service}:${p.id}`,
           kind: 'Posture',
@@ -106,6 +108,7 @@ export default function Insights() {
           status: k.status,
           title: `${k.label}: ${k.value}`,
           detail: k.hint,
+          action: k.action,
           meta: k.statusText,
           services: [snap.service],
           path: `/${snap.service}#${kpiAnchorId(k.label)}`,
@@ -274,7 +277,9 @@ export default function Insights() {
             title="No insights match the current filter"
             description={
               allInsights.length === 0
-                ? 'All services look healthy, or snapshots are still collecting.'
+                ? findingsCoverage(q.data.services) === 'clear'
+                  ? 'The current data has no insights.'
+                  : 'Some service data is out of date, unavailable or still being collected.'
                 : 'Try adjusting the severity, service filter, or search term.'
             }
           />

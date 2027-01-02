@@ -10,8 +10,9 @@ const kpiOf = (out: { kpis: { label: string; value: string }[] }, label: string)
 describe('purview collector', () => {
   it('handles open/resolved DLP alerts, eDiscovery cases, missing dates, and missing titles', async () => {
     const g = {
-      get: async () => ({
-        value: [
+      sample: async () => ({
+        truncated: false,
+        rows: [
           { title: 'PCI leak', status: 'new', severity: 'high', createdDateTime: isoAgo(5) },
           { title: null, status: 'inProgress', severity: 'low', createdDateTime: undefined },
           { title: 'Resolved item', status: 'resolved', severity: 'high', createdDateTime: isoAgo(10) },
@@ -36,7 +37,7 @@ describe('purview collector', () => {
 
   it('reports n/a independently when either permission is denied', async () => {
     const g = {
-      get: async () => { throw new Error('Graph 403'); },
+      sample: async () => { throw new Error('Graph 403'); },
       list: async () => [{ displayName: 'Active', status: 'active', createdDateTime: isoAgo(10), lastModifiedDateTime: isoAgo(1) }],
     } as unknown as Graph;
 

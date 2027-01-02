@@ -15,6 +15,7 @@ describe('Defender posture feeds', () => {
     expect(defender.map(c => [c.id, c.service, ...c.refs, ...c.permissions])).toEqual([
       ['defenderAlerts', 'defender', 'ZTA.41121', 'SecurityAlert.Read.All'],
       ['defenderIncidents', 'defender', 'ZTA.41061', 'SecurityIncident.Read.All'],
+      ['dlpAlerts', 'purview', 'SecurityAlert.Read.All'],
       ['secureScoreBacklog', 'defender', 'MT.1264', 'SecurityEvents.Read.All'],
       ['attackSimulation', 'defender', 'ZTA.41036', 'AttackSimulation.Read.All'],
       ['identityHealth', 'defender', 'MT.1059', 'SecurityIdentitiesHealth.Read.All'],
@@ -27,9 +28,10 @@ describe('Defender posture feeds', () => {
     severity: 'medium', status: 'inProgress', createdDateTime: yesterday,
   };
   it.each([
-    ['defenderAlerts', 'alerts_v2', 'new'],
-    ['defenderIncidents', 'incidents', 'active'],
-  ])('counts every page of %s without including owners or titles', async (id, collection, status) => {
+    ['defenderAlerts', 'alerts_v2', 'new', 'cr'],
+    // Unassigned incidents are critical from four hours, like their KPI.
+    ['defenderIncidents', 'incidents', 'active', 'wn'],
+  ])('counts every page of %s without including owners or titles', async (id, collection, status, expected) => {
     const next = `https://graph.microsoft.com/v1.0/security/${collection}?$skip=100`;
     const load = vi.fn().mockResolvedValueOnce({
       value: Array.from({ length: 100 }, (_, i) => ({ ...item, id: String(i) })), '@odata.nextLink': next,
@@ -40,7 +42,7 @@ describe('Defender posture feeds', () => {
     expect(load.mock.calls[0][0]).toMatch(`/security/${collection}?$filter=status ne 'resolved'`);
     expect(load.mock.calls[0][0]).not.toMatch(/serviceSource|createdDateTime/);
     expect(load).toHaveBeenLastCalledWith(next);
-    expect(result.status).toBe('cr');
+    expect(result.status).toBe(expected);
     expect(result.detail).toContain('101; 1 unassigned; 100 at least 24h old');
     expect(result.table?.rows[1]).toEqual(['medium', '100', '0', '100', '24h']);
     expect(JSON.stringify(result)).not.toContain('private');

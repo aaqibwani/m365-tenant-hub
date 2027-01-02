@@ -1,4 +1,4 @@
-import type { InsightEvidence, InsightResult, ServiceSnapshot } from '@hub/shared';
+import type { InsightEvidence, InsightResult, Kpi, PostureFinding, ServiceSnapshot } from '@hub/shared';
 import { na } from '../collectors/kit';
 import { cfg } from '../config';
 
@@ -13,10 +13,10 @@ const titles: Record<Id, string> = {
 
 /** KPI cards that each insight owns, main card first. They stay on the page when there is no result. */
 export const INSIGHT_KPIS = {
-  I02: ['Sign-in failure clusters, last hour'],
+  I02: ['Sign-in failure clusters, last hour', 'Apps with enough sign-ins to detect clusters'],
   I06: ['Sites reaching allocation within 30 days', 'Storage added, 14 days'],
-  I07: ['OS versions with compliance drops', 'Non-compliant devices blocked by Conditional Access'],
-  I14: ['Mailboxes reaching a limit within 30 days'],
+  I07: ['OS versions with compliance drops', 'Non-compliant devices with Conditional Access failures'],
+  I14: ['Mailboxes approaching enforced limits'],
   I26: ['Group sites without an owner'],
 } as const satisfies Record<Id, readonly string[]>;
 
@@ -27,7 +27,7 @@ const STATE_TEXT: Record<InsightEvidence['state'], string> = {
 /** A missing card could look like "no problem", so say why there is no number instead. */
 function withCards(result: InsightResult): InsightResult {
   const { id, state, detail } = result.evidence;
-  const kpis = result.kpis.length ? result.kpis : INSIGHT_KPIS[id].map((label) => na(label, detail));
+  const kpis = INSIGHT_KPIS[id].map((label) => result.kpis.find((k) => k.label === label) ?? na(label, detail));
   return {
     ...result,
     kpis: kpis.map((k) => (k.value === 'n/a' && k.statusText === 'No data' ? { ...k, statusText: STATE_TEXT[state] } : k)),
@@ -69,16 +69,28 @@ export function freshSnapshot(s: ServiceSnapshot, now: number): boolean {
 // These pages show no Details section; their rows stay available on findings[].tables.
 const FINDING_TABLES_NOT_MERGED = new Set<ServiceSnapshot['service']>(['entra', 'intune', 'exchange', 'sharepoint', 'onedrive']);
 
+export const OUT_OF_DATE = 'The last collection is out of date. Refresh the service before acting.';
+
+/** An old count or setting must not look current, and its stored list may be gone. */
+export const outOfDate = ({ label, overview }: Kpi): Kpi => ({
+  label, value: 'n/a', status: 'in', statusText: 'Out of date',
+  hint: OUT_OF_DATE, ...(overview ? { overview } : {}),
+});
+
+/** A check that was current once. Its result and details are withheld until the next collection. */
+export const delayedFinding = (f: PostureFinding): PostureFinding => ({
+  ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
+  detail: 'The latest configuration check is out of date.', action: 'Refresh the service before acting.',
+});
+
 // Re-evaluate age at read time, including when the scheduler is offline.
 export function present(s: ServiceSnapshot, _tid: string, now = Date.now()): ServiceSnapshot {
   if (s.posture?.length) {
     // These reads run independently even if the base workload collector failed.
     const current = recent(s, now);
-    s = { ...s, posture: s.posture.map(f => current ? f : {
-      ...f, state: 'delayed', status: 'in', table: undefined, coverage: 'Not current',
-      detail: 'The latest configuration check is out of date.', action: 'Refresh the service before acting.',
-    }) };
+    s = { ...s, posture: s.posture.map(f => current ? f : delayedFinding(f)) };
   }
+  if (!recent(s, now)) s = { ...s, outOfDate: true, kpis: s.kpis.map(outOfDate) };
   if (!s.findings?.length) return s;
   const findings = s.findings.map((result): InsightResult => {
     const { evidence } = result;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { certificateStatus, compliancePopulation, deviceInventoryPath, type ManagedDevice } from '../collectors/devices';
 import type { PostureCheck } from './types';
 
 const day = 86_400_000;
@@ -19,24 +20,25 @@ const inventory: PostureCheck = {
         'unknown', 'configManager', 'unknownFutureValue']).nullable(),
       lastSyncDateTime: timestamp,
     });
-    const inventory = await g.list('/deviceManagement/managedDevices?$select=complianceState,lastSyncDateTime');
-    let evaluated = 0, issues = 0, stale = 0, uncertain = 0;
+    const inventory = await g.list<ManagedDevice>(deviceInventoryPath);
+    let errors = 0, grace = 0, stale = 0, uncertain = 0;
     for (const row of inventory) {
       const { complianceState: state, lastSyncDateTime: sync } = device.parse(row);
-      if (state === 'compliant') evaluated++;
-      else if (state && ['noncompliant', 'conflict', 'error', 'inGracePeriod'].includes(state)) {
-        issues++;
-        evaluated++;
-      }
+      if (state === 'conflict' || state === 'error') errors++;
+      else if (state === 'inGracePeriod') grace++;
       if (sync === null || sync > now) uncertain++;
       else if (now - sync > 30 * day) stale++;
     }
-    const excluded = inventory.length - evaluated;
+    // The same devices as the Non-compliant devices card. Other states are reported on their own.
+    const { noncompliant: { length: issues }, known } = compliancePopulation(inventory);
+    const excluded = inventory.length - known;
+    const failing = errors * 100 > inventory.length * 5;
     return {
-      status: issues * 100 > evaluated * 5 || stale ? 'wn' : !evaluated || excluded || uncertain ? 'in' : 'ok',
-      detail: (evaluated ? `${issues}/${evaluated} evaluated devices have compliance issues (${(issues * 100 / evaluated).toFixed(2)}%; alert above 5%).`
-        : 'No evaluated devices.') + ` ${stale} last synced over 30 days ago; ${uncertain} missing or future check-ins.`,
-      coverage: `${inventory.length} managed devices; ${excluded} excluded from compliance. Issues include conflict, error and grace.`,
+      status: issues * 100 > known * 5 || stale || failing ? 'wn' : !known || excluded || uncertain ? 'in' : 'ok',
+      ...(stale || failing ? { beyondKpi: true as const } : {}),
+      detail: (known ? `${issues}/${known} devices with a known state are non-compliant (${(issues * 100 / known).toFixed(2)}%; alert above 5%).`
+        : 'No devices with a known compliance state.') + ` ${errors} in conflict or error and ${grace} in a grace period. ${stale} last synced over 30 days ago; ${uncertain} missing or future check-ins.`,
+      coverage: `${inventory.length} managed devices; ${excluded} without a compliant or non-compliant result. Conflict or error also alerts above 5% of devices.`,
       action: 'Review affected states in Intune, sync inactive devices and confirm ownership before retiring them.',
     };
   },
@@ -49,9 +51,9 @@ const apns: PostureCheck = {
     const { expirationDateTime: expiry } = z.object({ expirationDateTime: timestamp }).parse(
       await g.get('/deviceManagement/applePushNotificationCertificate?$select=expirationDateTime'));
     return {
-      status: expiry === null ? 'in' : expiry <= now ? 'cr' : expiry <= now + 30 * day ? 'wn' : 'ok',
+      status: expiry === null ? 'in' : certificateStatus(expiry, now),
       detail: expiry === null ? 'No APNs expiry reported.' : `APNs certificate ${expiry <= now ? 'expired' : 'expires'} on ${new Date(expiry).toISOString().slice(0, 10)} UTC.`,
-      coverage: 'Intune APNs certificate; 30-day renewal window.',
+      coverage: 'Intune APNs certificate. Warning within 30 days of expiry, critical within 7.',
       action: 'If managing Apple devices, renew the existing certificate with the original Apple account.',
     };
   },

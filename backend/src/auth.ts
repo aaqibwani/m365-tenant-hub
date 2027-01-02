@@ -6,10 +6,17 @@ export interface User {
   name: string;
   hasRole: boolean;
   hasTraceRole?: boolean;
+  hasOperatorRole?: boolean;
+  /** The user's directory object ID. Names can change, so the change history also records this. */
+  oid?: string;
 }
 
 export const canTrace = (user: User) =>
   user.hasRole && user.hasTraceRole === true;
+
+/** Hub.Operator adds editing to Hub.Reader and does not replace it. A write must name its actor, so it needs an ID. */
+export const canOperate = (user: User) =>
+  user.hasRole && user.hasOperatorRole === true && user.oid !== undefined;
 
 const jwks = createRemoteJWKSet(new URL('https://login.microsoftonline.com/common/discovery/v2.0/keys'));
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -57,10 +64,14 @@ export const makeAuthenticator = (keys: JWTVerifyGetKey) => async (header?: stri
   const hasRole = !cfg.REQUIRED_ROLE || roles.includes(cfg.REQUIRED_ROLE);
   if (requireRole && !hasRole) throw fail(403, `Missing app role ${cfg.REQUIRED_ROLE}`);
 
-  const traceBaseRole = cfg.REQUIRED_ROLE || 'Hub.Reader';
+  // The optional roles count only together with the base role, even if that one is not required to sign in.
+  const hasExtra = (role: string) => roles.includes(role) && roles.includes(cfg.REQUIRED_ROLE || 'Hub.Reader');
+  const oid = typeof payload.oid === 'string' && UUID_RE.test(payload.oid) ? payload.oid.toLowerCase() : undefined;
   return {
     tid, name: String(payload.preferred_username ?? payload.name ?? ''), hasRole,
-    ...(roles.includes('Hub.TraceReader') && roles.includes(traceBaseRole) ? { hasTraceRole: true } : {}),
+    ...(hasExtra('Hub.TraceReader') ? { hasTraceRole: true } : {}),
+    ...(hasExtra('Hub.Operator') ? { hasOperatorRole: true } : {}),
+    ...(oid ? { oid } : {}),
   };
 };
 

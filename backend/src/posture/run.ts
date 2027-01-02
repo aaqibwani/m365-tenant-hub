@@ -1,9 +1,13 @@
 import type { PostureFinding, ServiceKey } from '@hub/shared';
 import type { Graph } from '../graph';
+import { deviceInventoryPath } from '../collectors/devices';
 import { userActivityPath } from '../collectors/inventory';
+import { mfaReportPath } from '../collectors/mfa';
 import { checks } from './catalog';
 import { mailboxDirectory } from './mail';
 import type { PostureCheck } from './types';
+
+const sharedLists = new Set([mailboxDirectory, userActivityPath, mfaReportPath, deviceInventoryPath]);
 
 // Per service collection only. Share settings with the existing collector and
 // reuse the directory reads across checks without retaining them globally.
@@ -22,7 +26,7 @@ export function collectionGraph(g: Graph): Graph {
   return {
     ...g,
     get: path => path === '/admin/sharepoint/settings' ? once(path, () => g.get(path)) : g.get(path),
-    list: (path, maxPages) => maxPages === undefined && (path === mailboxDirectory || path === userActivityPath)
+    list: (path, maxPages) => maxPages === undefined && sharedLists.has(path)
       ? once(path, () => g.list(path)) : g.list(path, maxPages),
   };
 }

@@ -1,10 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DETAIL_SOURCES, type DetailSource, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
+import { DETAIL_SOURCES, isExchangeSource, type DetailSource, type ExchangeSection, type ServiceKey, type ServiceSnapshot } from '@hub/shared';
 import pg from 'pg';
 import { cfg } from './config';
 import { sourcesFor, type StoredList } from './details';
+import type { StoredConfiguration } from './exchange/config';
+import { safeError } from './safeError';
 
 export type TenantStatus = 'pending' | 'active' | 'revoked';
 
@@ -16,7 +18,7 @@ export const pool = new pg.Pool({
   idleTimeoutMillis: 30_000,
 });
 pool.on('error', (err) => {
-  console.error('Unexpected PostgreSQL pool error', err.message);
+  console.error('Unexpected PostgreSQL pool error', safeError(err));
 });
 
 function migrationsDir() {
@@ -112,6 +114,49 @@ export const loadList = (tid: string, source: DetailSource) =>
     };
   });
 
+const FINDINGS = 'findings';
+
+/** Replaces the whole stored configuration, so a source that failed does not keep showing old rows. */
+export const saveConfiguration = (tid: string, service: ServiceKey, { collectedAt, sections, findings }: StoredConfiguration) =>
+  withTenant(tid, async (c) => {
+    // The row lock makes a concurrent revocation wait, so its delete also removes these rows.
+    const tenant = await c.query('select status from tenants where tenant_id = $1 for share', [tid]);
+    await c.query('delete from service_config where tenant_id = $1 and service = $2', [tid, service]);
+    if (!tenant.rows.length || tenant.rows[0].status === 'revoked') return;
+    const rows = [
+      ...sections.map((s) => ({ ...s, source: s.source as string, items: s.rows as unknown[] })),
+      { source: FINDINGS, status: 'available', total: findings.length, incomplete: false, items: findings as unknown[] },
+    ];
+    for (const row of rows) {
+      await c.query(
+        `insert into service_config (tenant_id, service, source, collected_at, status, total, incomplete, items) values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (tenant_id, service, source) do update set collected_at = excluded.collected_at, status = excluded.status,
+           total = excluded.total, incomplete = excluded.incomplete, items = excluded.items`,
+        [tid, service, row.source, collectedAt, row.status, row.total, row.incomplete, JSON.stringify(row.items)],
+      );
+    }
+  });
+
+/** Expires like the item lists. */
+export const loadConfiguration = (tid: string, service: ServiceKey) =>
+  withTenant(tid, async (c): Promise<StoredConfiguration | undefined> => {
+    const { rows } = await c.query(
+      `select source, collected_at, status, total, incomplete, items from service_config where tenant_id = $1 and service = $2
+       and collected_at > now() - make_interval(mins => $3::int)`,
+      [tid, service, LIST_MAX_AGE_MINUTES],
+    );
+    if (!rows.length) return undefined;
+    return {
+      collectedAt: (rows[0].collected_at as Date).toISOString(),
+      sections: rows.filter((r) => isExchangeSource(r.source)).map(({ source, status, total, incomplete, items }): ExchangeSection =>
+        ({ source, status, total, incomplete, rows: items })),
+      findings: rows.find((r) => r.source === FINDINGS)?.items ?? [],
+    };
+  });
+
+const deleteConfiguration = (tid: string, olderThanMinutes = 0) => withTenant(tid, (c) =>
+  c.query('delete from service_config where tenant_id = $1 and ($2::int = 0 or collected_at < now() - make_interval(mins => $2::int))', [tid, olderThanMinutes]));
+
 // A pre-upgrade snapshot can contain mixed sources, including sample rows in user
 // lookup. Treat it as a cache miss and let the normal first-load path refresh it.
 export function graphSnapshot(payload: ServiceSnapshot & { source?: string }): ServiceSnapshot | undefined {
@@ -131,13 +176,23 @@ export const latestAll = (tid: string) =>
     return r.rows.map(row => graphSnapshot(row.payload)).filter((s): s is ServiceSnapshot => s !== undefined);
   });
 
-export const prune = (tid: string) =>
-  withTenant(tid, async (c) => {
+/** Deletes expired operator records, or all of them once the tenant is revoked. The database decides which (migration 006). */
+const purgeOperatorRecords = (tid: string) => withTenant(tid, (c) => c.query('select purge_operator_records()'));
+
+export async function prune(tid: string) {
+  await withTenant(tid, async (c) => {
     await c.query('delete from snapshots where tenant_id = $1 and collected_at < now() - make_interval(days => $2::int)', [tid, cfg.RETENTION_DAYS]);
     await c.query(`delete from insight_history where tenant_id = $1 and observed_at < now() -
-      make_interval(days => least($2::int, case when kind = 'blocks' then 1 else 30 end))`, [tid, cfg.RETENTION_DAYS]);
+      make_interval(days => least($2::int, case when kind in ('blocks', 'polls') then 2 else 30 end))`, [tid, cfg.RETENTION_DAYS]);
     await c.query('delete from detail_lists where tenant_id = $1 and collected_at < now() - make_interval(mins => $2::int)', [tid, LIST_MAX_AGE_MINUTES]);
   });
+  // Each on its own, so that a missing grant cannot keep the other data from expiring.
+  try {
+    await purgeOperatorRecords(tid);
+  } finally {
+    await deleteConfiguration(tid, LIST_MAX_AGE_MINUTES);
+  }
+}
 
 // Records a tenant the first time one of its users calls the API and returns its status.
 export async function touchTenant(tid: string): Promise<TenantStatus> {
@@ -179,7 +234,14 @@ export async function setTenantStatus(tid: string, status: TenantStatus) {
   );
   // After the status is committed, so a failed delete cannot undo the revocation.
   if (status === 'revoked') {
-    await withTenant(tid, (c) => c.query('delete from detail_lists where tenant_id = $1', [tid]));
+    // Each on its own: one failed delete must not keep the other data. The failure is still reported.
+    const deleted = await Promise.allSettled([
+      withTenant(tid, (c) => c.query('delete from detail_lists where tenant_id = $1', [tid])),
+      purgeOperatorRecords(tid),
+      deleteConfiguration(tid),
+    ]);
+    const failed = deleted.find((d) => d.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 }
 

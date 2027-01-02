@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   collect: vi.fn(),
   saveSnapshot: vi.fn(),
+  collectExchangeConfiguration: vi.fn(),
+  saveConfiguration: vi.fn(),
   activeTenants: vi.fn(),
   prune: vi.fn(),
   query: vi.fn(),
@@ -10,7 +12,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/collectors', () => ({ collect: mocks.collect }));
+vi.mock('../src/exchange/config', () => ({ collectExchangeConfiguration: mocks.collectExchangeConfiguration }));
 vi.mock('../src/store', () => ({
+  saveConfiguration: mocks.saveConfiguration,
   activeTenants: mocks.activeTenants,
   prune: mocks.prune,
   saveSnapshot: mocks.saveSnapshot,
@@ -53,6 +57,30 @@ describe('collectAndStore', () => {
   });
 });
 
+describe('Exchange configuration', () => {
+  const stored = { collectedAt: '2026-01-01T00:00:00Z', sections: [], findings: [] };
+
+  it('is stored when the Graph collection fails, and the other way round', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.collectExchangeConfiguration.mockResolvedValue(stored);
+    mocks.collect.mockRejectedValueOnce(new Error('graph down'));
+    await collectAndStore('t1', 'exchange').catch(() => {});
+    await vi.waitFor(() => expect(mocks.saveConfiguration).toHaveBeenCalledWith('t1', 'exchange', stored));
+
+    mocks.collect.mockResolvedValue({ snapshot, lists });
+    mocks.saveConfiguration.mockRejectedValueOnce(new Error('database down'));
+    await collectAndStore('t1', 'exchange').catch(() => {});
+    await vi.waitFor(() => expect(mocks.saveSnapshot).toHaveBeenCalledWith('t1', snapshot, lists));
+    log.mockRestore();
+  });
+
+  it('is not collected with other services', async () => {
+    mocks.collect.mockResolvedValue({ snapshot: { ...snapshot, service: 'teams' }, lists: [] });
+    await collectAndStore('t1', 'teams');
+    expect(mocks.collectExchangeConfiguration).not.toHaveBeenCalled();
+  });
+});
+
 describe('cycle', () => {
   it('isolates per-tenant prune failures and always releases the advisory lock client', async () => {
     mocks.query
@@ -66,6 +94,22 @@ describe('cycle', () => {
     expect(mocks.prune).toHaveBeenCalledTimes(2);
     expect(mocks.release).toHaveBeenCalledTimes(1);
     expect(mocks.release.mock.calls[0][0]).toBeInstanceOf(Error);
+  });
+
+  it('logs the name and code of an error, never its message or details', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = Object.assign(new Error('bad value "Adele Vance"'), { code: '22P02', detail: 'Failing row contains (Adele Vance)' });
+    mocks.query.mockResolvedValueOnce({ rows: [{ ok: true }] }).mockResolvedValueOnce({ rows: [] });
+    mocks.activeTenants.mockResolvedValueOnce(['t1']);
+    mocks.collect.mockResolvedValue({ snapshot, lists: [] });
+    mocks.saveSnapshot.mockRejectedValueOnce(failure);
+    mocks.prune.mockRejectedValueOnce(failure);
+    await cycle();
+    expect(log).toHaveBeenCalledWith('collection/prune failed for tenant t1', 'Error 22P02');
+    expect(log.mock.calls).toHaveLength(2);
+    // Every argument is text, so no error object with more fields reaches the log.
+    expect(log.mock.calls.flat().every((v) => typeof v === 'string' && !v.includes('Adele'))).toBe(true);
+    log.mockRestore();
   });
 
   it('skips work when advisory lock is not acquired', async () => {

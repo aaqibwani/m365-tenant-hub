@@ -1,35 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ACTIVITY_WINDOWS, SERVICES, isDetailListKey, isHealthListKey, listKeyDays, listKeyForDays,
+  ACTIVITY_WINDOWS, SERVICES, calibrationNote, exchangePageStatus, exchangeTab, exchangeTabSearch, isDetailListKey, isHealthListKey, kpiCount, listKeyDays, listKeyForDays, needsAttention, serviceStatus, STORAGE_PANEL,
   type ActivityDays, type Kpi, type ServiceKey, type ServiceSnapshot,
 } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { dashboardClient, getConsentInfo } from '../data/client';
 import { safeConsentUrl } from '../msal';
 import { ChartSection } from '../components/Charts';
 import { DeliveryLookup } from '../components/DeliveryLookup';
 import { listButton, useDrawerRoute } from '../components/DetailDrawer';
 import { DetailPanel } from '../components/DetailPanel';
+import { ConfigurationTab, ExchangeTabList, ExchangeTabPanel, SecurityTab } from '../components/ExchangeTabs';
 import { FindingPanel, findingLists, insightAction } from '../components/FindingPanel';
 import { HealthBoard } from '../components/HealthBoard';
-import { serviceStatus } from '../components/Posture';
+import { StoragePanel } from '../components/OperatorRecords';
 import {
   Header, KpiCard, DataTable, StatePanel, StatusChip, kpiAnchorId, type KpiPie, type OpenList,
 } from '../components';
 
 const PANEL_PARAMS = ['panel', 'item'];
-
-function parseNumber(value: string | number | undefined): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) && value >= 0 ? value : null;
-  }
-  const cleaned = String(value ?? '').trim().replace(/,/g, '');
-  if (!cleaned || !/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-}
 
 function metricWindowValue(metric: Kpi | undefined, days: ActivityDays): number | null {
   if (!metric) return null;
@@ -37,7 +28,7 @@ function metricWindowValue(metric: Kpi | undefined, days: ActivityDays): number 
   if (typeof fromWindow === 'number' && Number.isFinite(fromWindow) && fromWindow >= 0) {
     return fromWindow;
   }
-  return parseNumber(metric.value);
+  return kpiCount(metric.value);
 }
 
 const ACTIVITY_PIE_SPEC = new Map<string, { activeLabel: string; inactiveLabel: string }>([
@@ -95,6 +86,11 @@ function ServiceMetrics({ snapshot, openKey, onOpenList }: {
   };
 
   const openFor = (k: Kpi): OpenList | undefined => {
+    // These open without a count too: one to enter the capacity, the other to see assigned changes.
+    if (k.listKey === STORAGE_PANEL || k.listKey === 'health-unassigned-changes') {
+      const panel = k.listKey;
+      return { key: panel, run: () => onOpenList(panel) };
+    }
     if (!((metricWindowValue(k, days) ?? 0) > 0)) return undefined;
     const key = k.listKey ? (k.activityCounts ? listKeyForDays(k.listKey, days) : k.listKey) : findings.get(k.label)?.key;
     if (!key || !(isDetailListKey(key) || isHealthListKey(key) || findings.has(k.label))) return undefined;
@@ -165,7 +161,8 @@ function ServiceMetrics({ snapshot, openKey, onOpenList }: {
 
 export default function ServicePage() {
   const { key = '' } = useParams();
-  const { hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
   const svc = SERVICES.find((service) => service.key === key);
   const qc = useQueryClient();
 
@@ -173,9 +170,20 @@ export default function ServicePage() {
     queryKey: ['service', key],
     queryFn: () => dashboardClient.getService(svc!.key),
     enabled: !!svc,
-    refetchInterval: (query) =>
-      query.state.data?.pending ? 4000 : query.state.data?.findings?.length || query.state.data?.posture?.length ? 60_000 : false,
+    // Always read again: open lists do so too, and a card must not lag behind its list.
+    refetchInterval: (query) => (query.state.data?.pending ? 4000 : 60_000),
   });
+
+  const isExchange = key === 'exchange';
+  const tab = isExchange ? exchangeTab(search, hash) : 'overview';
+  // A separate request, so that Overview and these tabs cannot hide each other's data.
+  const configuration = useQuery({
+    queryKey: ['exchange-configuration'],
+    queryFn: () => dashboardClient.getExchangeConfiguration(),
+    enabled: isExchange,
+    refetchInterval: (query) => (query.state.data?.pending ? 4000 : 60_000),
+  });
+  const configurationQuery = { data: configuration.data, error: configuration.error, retry: () => void configuration.refetch() };
 
   const me = useQuery({
     queryKey: ['me'],
@@ -187,6 +195,7 @@ export default function ServicePage() {
     mutationFn: (serviceKey: ServiceKey) => dashboardClient.refreshService(serviceKey),
     onSuccess: (_data, serviceKey) => {
       qc.invalidateQueries({ queryKey: ['service', serviceKey] });
+      if (serviceKey === 'exchange') qc.invalidateQueries({ queryKey: ['exchange-configuration'] });
     },
   });
   const { reset: resetRefresh } = refresh;
@@ -196,7 +205,9 @@ export default function ServicePage() {
   }, [key, resetRefresh]);
 
   const drawer = useDrawerRoute(PANEL_PARAMS);
-  const panel = drawer.params.get('panel');
+  const requested = drawer.params.get('panel');
+  // This finding had a list of up to 50 rows. Saved links open the full list that replaced it.
+  const panel = requested === 'finding-I26' ? 'sites-ownerless' : requested;
   const panelOpen = panel !== null;
 
   // Once per link: refreshed data must not move the page again, and an open panel keeps it still.
@@ -232,25 +243,17 @@ export default function ServicePage() {
   const tableCount = snapshot?.tables?.length ?? 0;
   const chartTableSplit = pageReady && chartCount === 1 && tableCount === 1;
   const consentUrl = safeConsentUrl(me.data?.consentUrl);
-  const status = snapshot
+  const ownStatus = snapshot
     ? snapshot.error || snapshot.notImplemented || waiting
       ? 'in'
       : serviceStatus(snapshot)
     : 'in';
+  const status = isExchange ? exchangePageStatus(ownStatus, configuration.data, !!configuration.error) : ownStatus;
+  const calibrationOf = (key: string) => calibrationNote(snapshot?.kpis.find((k) => k.listKey === key));
+  const ownChecks = snapshot && !snapshot.error && !waiting ? snapshot.posture ?? [] : undefined;
 
-  return (
-    <div className="dashboard-page">
-      <Link className="back-link" to="/">
-        <ArrowLeft size={16} aria-hidden="true" /> Overview
-      </Link>
-
-      <Header
-        title={svc.label}
-        at={snapshot?.collectedAt || undefined}
-        onRefresh={() => refresh.mutate(svc.key)}
-        busy={refresh.isPending || !!snapshot?.pending}
-      />
-
+  const overview = (
+    <>
       {snapshot && !snapshot.pending && !snapshot.error && !snapshot.notImplemented && (
         <div className="service-summary">
           <StatusChip s={status} />
@@ -258,14 +261,6 @@ export default function ServicePage() {
             {snapshot.kpis.length} indicators reported by this collector
           </span>
         </div>
-      )}
-
-      {refresh.error && (
-        <StatePanel
-          state="failed"
-          title="Refresh failed"
-          description={(refresh.error as Error).message}
-        />
       )}
 
       {q.isLoading && <StatePanel state="loading" />}
@@ -333,8 +328,11 @@ export default function ServicePage() {
 
       {!q.error && svc.key === 'defender' && snapshot?.deliveryLookup && <DeliveryLookup />}
 
-      {snapshot && !snapshot.error && !snapshot.notImplemented && !waiting && svc.key === 'health' && (
-        <HealthBoard healthItems={snapshot.healthItems} tables={snapshot.tables} collectedAt={snapshot.collectedAt} />
+      {snapshot && !snapshot.notImplemented && svc.key === 'health' && (
+        <HealthBoard
+          healthItems={snapshot.healthItems} tables={snapshot.tables} collectedAt={snapshot.collectedAt}
+          calibration={calibrationOf('health-unassigned-changes')} failed={!!snapshot.error || waiting}
+        />
       )}
 
       {pageReady && svc.key !== 'health' && tableCount > 0 && !chartTableSplit && (
@@ -355,14 +353,61 @@ export default function ServicePage() {
           </div>
         </section>
       )}
+    </>
+  );
 
-      {panel !== null && svc.key !== 'health' && (panel.startsWith('finding-') ? (
+  return (
+    <div className="dashboard-page">
+      <Link className="back-link" to="/">
+        <ArrowLeft size={16} aria-hidden="true" /> Overview
+      </Link>
+
+      <Header
+        title={svc.label}
+        at={(tab === 'overview' ? snapshot?.collectedAt : configuration.data?.collectedAt) || undefined}
+        onRefresh={() => refresh.mutate(svc.key)}
+        busy={refresh.isPending || !!snapshot?.pending || (tab !== 'overview' && !!configuration.data?.pending)}
+      />
+
+      {refresh.error && (
+        <StatePanel
+          state="failed"
+          title="Refresh failed"
+          description={(refresh.error as Error).message}
+        />
+      )}
+
+      {isExchange ? (
+        <>
+          <ExchangeTabList
+            tab={tab}
+            attention={needsAttention([...(configuration.data?.findings ?? []), ...(ownChecks ?? [])])}
+            onSelect={(next, replace) => navigate({ pathname, search: exchangeTabSearch(search, next) }, { replace })}
+          />
+          <ExchangeTabPanel tab={tab}>
+            {tab === 'overview' && overview}
+            {tab === 'configuration' && <ConfigurationTab {...configurationQuery} />}
+            {tab === 'security' && (
+              <SecurityTab
+                query={configurationQuery}
+                existing={ownChecks}
+                existingFailed={!!q.error || !!snapshot?.error}
+              />
+            )}
+          </ExchangeTabPanel>
+        </>
+      ) : overview}
+
+      {panel === STORAGE_PANEL && svc.key === 'sharepoint' ? (
+        <StoragePanel snapshotAt={snapshot?.collectedAt || undefined} onClose={drawer.close} returnFocus={() => listButton(panel)} />
+      ) : panel !== null && svc.key !== 'health' && (panel.startsWith('finding-') ? (
         <FindingPanel snapshot={snapshot} panel={panel} loading={q.isLoading} onClose={drawer.close} returnFocus={() => listButton(panel)} />
       ) : (
         <DetailPanel
           service={svc.key}
           listKey={panel}
           action={snapshot && insightAction(snapshot, (k) => k.listKey === panel)}
+          calibration={calibrationOf(panel)}
           itemRef={drawer.params.get('item')}
           snapshotAt={snapshot?.collectedAt || undefined}
           pageLoading={q.isLoading}

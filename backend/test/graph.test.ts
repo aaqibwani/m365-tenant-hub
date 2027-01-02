@@ -35,6 +35,14 @@ describe('Graph-only network boundary', () => {
     expect(request.mock.calls[1][1].headers).toBeUndefined();
   });
 
+  it('asks for newer incident states, which Graph otherwise hides', async () => {
+    const request = vi.fn(async (..._args: [string, RequestInit]) => Response.json({ value: [] }));
+    vi.stubGlobal('fetch', request);
+    await graphFor('test').list("/security/incidents?$filter=status ne 'resolved'");
+    await graphFor('test').list('/users');
+    expect(request.mock.calls.map(([, init]) => (init.headers as Record<string, string>).Prefer)).toEqual(['include-unknown-enum-members', undefined]);
+  });
+
   it.each(['http://reports.office.com/file', 'https://reports.office.com.invalid/file', 'https://localhost/data'])(
     'rejects unexpected download destinations: %s', async url => {
       const request = vi.fn().mockResolvedValueOnce(Response.redirect(url, 302));

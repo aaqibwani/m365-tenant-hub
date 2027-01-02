@@ -94,19 +94,17 @@ describe('list totals equal their KPIs', () => {
     expect(list?.notes).toEqual([{ tag: 'ownerless', text: expect.stringContaining('4 of 5 teams') }]);
   });
 
-  it('intune: both cards open one list, and only named fields are requested', async () => {
+  it('intune: the card and its list share the inventory, and only named fields are requested', async () => {
     const { g, calls } = graph({
-      "eq 'noncompliant'&$select": [
-        { id: uid(1), deviceName: 'PC-1', operatingSystem: 'Windows', serialNumber: 'SERIAL-1', imei: 'IMEI-1' },
-        { id: uid(2), deviceName: 'Phone-1', operatingSystem: 'iOS', phoneNumber: '+1 5550100' },
+      managedDevices: [
+        { id: uid(1), deviceName: 'PC-1', operatingSystem: 'Windows', complianceState: 'noncompliant', serialNumber: 'SERIAL-1', imei: 'IMEI-1' },
+        { id: uid(2), deviceName: 'Phone-1', operatingSystem: 'iOS', complianceState: 'noncompliant', phoneNumber: '+1 5550100' },
       ],
-      managedDevices: 9,
     });
     const out = await intune(g, TID);
     expect(out.lists).toHaveLength(1);
-    expect(source(out, 'devices')).toMatchObject({ totals: { all: 2, platform: 2 }, notes: [{ tag: 'platform', text: '2 platforms: iOS 1, Windows 1.' }] });
-    expect([kpiOf(out, 'Non-compliant devices'), kpiOf(out, 'Platforms with non-compliance')])
-      .toMatchObject([{ value: '2', listKey: 'devices-noncompliant' }, { value: '2', listKey: 'devices-by-platform' }]);
+    expect(source(out, 'devices')).toMatchObject({ totals: { all: 2, platform: 2 }, notes: [] });
+    expect(kpiOf(out, 'Non-compliant devices')).toMatchObject({ value: '2', listKey: 'devices-noncompliant' });
     expect(JSON.stringify(out)).not.toMatch(/SERIAL-1|IMEI-1|5550100/);
     expect(calls.join()).not.toMatch(/serialNumber|imei|phoneNumber|activationLock/i);
   });
@@ -120,14 +118,14 @@ describe('list totals equal their KPIs', () => {
         { id: '1', displayName: 'A', severity: 'high', createdDateTime: iso(1), incidentWebUrl: 'https://security.microsoft.com/incidents/1' },
         { id: '2', displayName: 'B', severity: 'low', createdDateTime: iso(2), incidentWebUrl: 'https://example.org/' },
       ],
-      '/security/alerts_v2': { value: Array.from({ length: 100 }, (_, i) => ({ id: `a${i}`, title: `Alert ${i}`, severity: 'low', createdDateTime: iso(1), serviceSource: i < 3 ? 'microsoftDefenderForOffice365' : 'other' })) },
+      '/security/alerts_v2': Array.from({ length: 3 }, (_, i) => ({ id: `a${i}`, title: `Alert ${i}`, severity: 'low', createdDateTime: iso(1) })),
       '| summarize': [{ SPAM: 0, HSPM: 0, PHISH: 2, HPHISH: 0, MALWARE: 0, SPOOF: 0, QUARANTINED: 2 }],
       '| project': [mail(1), mail(2)],
     });
     const { lists, ...rest } = await defender(g, TID);
     expect(expectCountsMatch({ ...rest, lists })).toEqual(['incidents-open', 'incidents-high', 'mail-alerts-open', 'emails-quarantined']);
     expect(JSON.stringify(rest)).not.toMatch(/sender@|contoso\.com|Subject/);
-    expect(lists?.find((l) => l.source === 'mail-alerts')?.notes[0].text).toContain('100 newest');
+    expect(lists?.find((l) => l.source === 'mail-alerts')?.notes).toEqual([]);
     expect(lists?.find((l) => l.source === 'incidents')?.items.map((i) => i.link)).toEqual(['https://security.microsoft.com/incidents/1', undefined]);
     expect(QUARANTINE_QUERY).toContain('take 5000');
   });
@@ -141,16 +139,16 @@ describe('list totals equal their KPIs', () => {
     expect(calls.some((c) => c.includes('| project'))).toBe(false);
   });
 
-  it('purview: open and older alerts share a list, which names the 200 alert limit only when reached', async () => {
+  it('purview: open and older alerts share a list', async () => {
     const alert = (n: number, age: number, status = 'new') => ({ id: `a${n}`, title: `Alert ${n}`, severity: 'medium', status, createdDateTime: iso(age) });
     const cases = [{ id: 'c1', displayName: 'New', status: 'active', createdDateTime: iso(10) }, { id: 'c2', displayName: 'Old', status: 'active', createdDateTime: iso(500) }, { id: 'c3', status: 'closed' }];
-    const out = await purview(graph({ alerts_v2: { value: [alert(1, 1), alert(2, 9), alert(3, 9, 'resolved')] }, ediscoveryCases: cases }).g, TID);
-    expect(expectCountsMatch(out)).toEqual(['dlp-alerts-open', 'dlp-alerts-stale', 'cases-open', 'cases-old']);
+    const out = await purview(graph({ alerts_v2: [alert(1, 1), alert(2, 9), alert(3, 9, 'resolved')], ediscoveryCases: cases }).g, TID);
+    expect(expectCountsMatch(out)).toEqual(['dlp-alerts-unassigned', 'dlp-alerts-open', 'dlp-alerts-stale', 'cases-open', 'cases-old']);
     expect(listed(source(out, 'dlp-alerts'), 'stale')).toEqual(['Alert 2']);
     expect(listed(source(out, 'cases'), 'old')).toEqual(['Old']);
     expect(source(out, 'dlp-alerts')?.notes).toEqual([]);
-    const full = await purview(graph({ alerts_v2: { value: Array.from({ length: 200 }, (_, i) => alert(i, 1)) } }).g, TID);
-    expect(source(full, 'dlp-alerts')?.notes[0].text).toContain('200 newest');
+    const full = await purview(graph({ alerts_v2: Array.from({ length: 200 }, (_, i) => alert(i, 1)) }).g, TID);
+    expect(source(full, 'dlp-alerts')).toMatchObject({ totals: { all: 200, stale: 0 }, notes: [] });
     expect(source(full, 'cases')).toBeUndefined();
   });
 
@@ -211,7 +209,7 @@ describe('list totals equal their KPIs', () => {
     });
     const out = await entra(g, TID);
     expect(expectCountsMatch(out)).toEqual([
-      'users-all', 'users-active-30', 'users-active-90', 'users-active-180', 'users-disabled', 'users-guest', 'users-high-risk', 'credentials-expiring',
+      'users-all', 'users-active-30', 'users-active-90', 'users-active-180', 'users-disabled', 'users-guest', 'users-high-risk', 'credentials-expired', 'credentials-expiring', 'apps-expiring',
     ]);
     expect(listed(source(out, 'users'), 'guest')).toEqual(['User 2', 'User 3']);
     expect(new Set(source(out, 'credentials')?.items.map((i) => i.id)).size).toBe(2);
@@ -225,11 +223,11 @@ describe('list totals equal their KPIs', () => {
     expect(calls.filter((c) => c.includes('riskyUsers'))).toHaveLength(1);
   });
 
-  it('licensing: a license can be on both lists', async () => {
+  it('licensing: an over-assigned license is on one list only', async () => {
     const sku = (name: string, enabled: number, used: number) => ({ skuId: name, skuPartNumber: name, prepaidUnits: { enabled, suspended: 0, warning: 1 }, consumedUnits: used });
     const out = await licensing(graph({ '/subscribedSkus': [sku('E5', 100, 98), sku('E3', 100, 103), sku('F3', 100, 5)] }).g, TID);
     expect(expectCountsMatch(out)).toEqual(['skus-low', 'skus-over']);
-    expect(source(out, 'skus')?.items.map((i) => i.title)).toEqual(['E3', 'E5']);
+    expect(source(out, 'skus')?.items.map((i) => [i.title, i.tags])).toEqual([['E3', ['over']], ['E5', ['low']]]);
   });
 
   it('health: the snapshot has every counted issue and change', async () => {
@@ -244,6 +242,7 @@ describe('list totals equal their KPIs', () => {
     expect(new Set(issues.map((i) => i.workload)).size).toBe(Number(kpiOf(out, 'Workloads with open issues').value));
     expect(kept.filter((m) => m.actionRequiredByDateTime)).toHaveLength(Number(kpiOf(out, 'Message center changes needing action').value));
     expect([kept.length, omittedIssues, out.lists]).toEqual([54, undefined, undefined]);
+    expect(kpiOf(out, 'Message center changes needing action').statusText).toBe('Plan'); // All are due in the future.
   });
 });
 
@@ -399,5 +398,19 @@ describe('list routes', () => {
     expect(opened).toMatchObject({ title: 'low' });
     expect(opened).not.toHaveProperty('link');
     expect((await post(reader, 'purview/lists/incidents-open')).statusCode).toBe(404);
+    expect((await post(reader, 'defender/lists/incidents-open', { platform: 'iOS' })).statusCode).toBe(400);
+  });
+
+  it('filters devices by platform, also on links to the former platform list', async () => {
+    const device = (id: string, os: string) => ({ id, title: id, cells: [os, '2026-01-01'], tags: ['all', 'platform'], sections: [] });
+    mocks.loadList.mockResolvedValue({
+      source: 'devices', collectedAt: new Date().toISOString(), totals: { all: 3, platform: 3 }, notes: [], items: [device('a', 'iOS'), device('b', 'Windows'), device('c', 'Windows')],
+    });
+    const platforms = [{ platform: 'Windows', count: 2 }, { platform: 'iOS', count: 1 }];
+    for (const key of ['devices-noncompliant', 'devices-by-platform']) {
+      expect((await post(reader, `intune/lists/${key}`)).json()).toMatchObject({ total: 3, matches: 3, platforms });
+      expect((await post(reader, `intune/lists/${key}`, { platform: 'Windows', search: 'c' })).json()).toMatchObject({ total: 3, matches: 1, platforms });
+    }
+    expect((await post(reader, 'intune/lists/devices-noncompliant', { platform: 'Other' })).json()).toMatchObject({ matches: 0, items: [] });
   });
 });

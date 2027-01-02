@@ -1,7 +1,9 @@
 import { SERVICES, type ServiceKey } from '@hub/shared';
 import { collect } from './collectors';
 import { cfg } from './config';
-import { activeTenants, pool, prune, saveSnapshot } from './store';
+import { collectExchangeConfiguration } from './exchange/config';
+import { safeError } from './safeError';
+import { activeTenants, pool, prune, saveConfiguration, saveSnapshot } from './store';
 
 const CYCLE_LOCK_ID = 4242;
 
@@ -23,7 +25,27 @@ export function refreshWait(key: string) {
   return 0;
 }
 
+export const configurationKey = (tid: string) => `${tid}:exchange-configuration`;
+
+/** Separate from the snapshot, so neither Exchange nor Graph can fail or delay the other's data. */
+export async function collectConfiguration(tid: string) {
+  const key = configurationKey(tid);
+  if (inflight.has(key)) return;
+  inflight.add(key);
+  try {
+    await saveConfiguration(tid, 'exchange', await collectExchangeConfiguration(tid));
+  } catch (e) {
+    console.error(`storing ${key} failed`, safeError(e));
+  } finally {
+    inflight.delete(key);
+  }
+}
+
 export async function collectAndStore(tid: string, service: ServiceKey) {
+  await Promise.all([collectSnapshot(tid, service), service === 'exchange' ? collectConfiguration(tid) : undefined]);
+}
+
+async function collectSnapshot(tid: string, service: ServiceKey) {
   const key = `${tid}:${service}`;
   if (inflight.has(key)) return;
   inflight.add(key);
@@ -31,8 +53,7 @@ export async function collectAndStore(tid: string, service: ServiceKey) {
     const { snapshot, lists } = await collect(tid, service);
     await saveSnapshot(tid, snapshot, lists);
   } catch (e) {
-    // Message only: a Postgres error also carries the failing row, which can name people.
-    console.error(`storing ${key} failed`, e instanceof Error ? e.message : 'Unknown error');
+    console.error(`storing ${key} failed`, safeError(e));
   } finally {
     inflight.delete(key);
   }
@@ -60,7 +81,7 @@ export async function cycle() {
         await collectTenant(tid);
         await prune(tid);
       } catch (e) {
-        console.error(`collection/prune failed for tenant ${tid}`, e);
+        console.error(`collection/prune failed for tenant ${tid}`, safeError(e));
       }
     }
   } finally {
@@ -84,7 +105,7 @@ export function startScheduler() {
     running = true;
     activeRun = cycle()
       .catch((e) => {
-        console.error('collection cycle failed', e);
+        console.error('collection cycle failed', safeError(e));
       })
       .finally(() => {
         running = false;

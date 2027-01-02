@@ -1,4 +1,4 @@
-import type { InsightResult, Kpi, ServiceChart } from '@hub/shared';
+import { KPI_ACTIONS, type InsightResult, type Kpi, type ServiceChart } from '@hub/shared';
 import { REPORT_MAX_AGE_DAYS } from '../collectors/inventory';
 import { kpi, na, size } from '../collectors/kit';
 import { opens } from '../details/core';
@@ -11,8 +11,12 @@ const MIN_DATES = 10;
 const WINDOW = 14;
 const REVIEW_DAYS = 30;
 const TABLE_ROWS = 8;
+/** Days before mail stops at which the mailbox card counts a mailbox. */
+const SEND_DAYS = 7;
+const RECEIVE_DAYS = 3;
 type Row = Record<string, unknown>;
-type Measurement = { used: number; limit: number | null; warning?: number | null };
+/** `limit` is the send limit of a mailbox or the allocation of a site. History from before `receive` was stored has none. */
+type Measurement = { used: number; limit: number | null; warning?: number | null; receive?: number | null };
 type Daily = Record<string, Measurement>;
 type Evidence = InsightResult['evidence'];
 
@@ -66,7 +70,10 @@ function snapshot(tid: string, rows: Row[], at: number, mailbox: boolean) {
     if (used === null) continue;
     const limit = bytes(mailbox ? row.prohibitSendQuotaInBytes : row.storageAllocatedInBytes) || null;
     data[key] = { used, limit };
-    if (mailbox) data[key].warning = bytes(row.issueWarningQuotaInBytes) || null;
+    if (mailbox) {
+      data[key].warning = bytes(row.issueWarningQuotaInBytes) || null;
+      data[key].receive = bytes(row.prohibitSendReceiveQuotaInBytes) || null;
+    }
     labels.set(key, object);
   }
   return { data, labels };
@@ -76,20 +83,26 @@ function trend(points: { at: number; data: Daily }[], key: string, current: Meas
   const rates: number[] = [];
   let previous: { at: number; used: number } | undefined;
   let stable = true;
+  let receiveDates = 0;
   for (const { at, data } of points) {
     const sample = data[key];
     if (!sample) continue;
     if (sample.limit !== current.limit || sample.warning !== current.warning) stable = false;
+    // A sample without the field is older than the field. It is not a quota change.
+    if (sample.receive !== undefined) {
+      receiveDates++;
+      if (sample.receive !== current.receive) stable = false;
+    }
     if (previous) rates.push((sample.used - previous.used) / ((at - previous.at) / DAY));
     previous = { at, used: sample.used };
   }
   // Include flat and shrinking intervals in the median; don't cherry-pick increases.
   const dates = rates.length + 1;
-  if (dates < MIN_DATES) return { dates, stable, growth: null };
+  if (dates < MIN_DATES) return { dates, receiveDates, stable, growth: null };
   rates.sort((a, b) => a - b);
   const mid = Math.floor(rates.length / 2);
   const growth = rates.length % 2 ? rates[mid] : (rates[mid - 1] + rates[mid]) / 2;
-  return { dates, stable, growth };
+  return { dates, receiveDates, stable, growth };
 }
 
 function amount(n: number) {
@@ -102,11 +115,13 @@ function amount(n: number) {
   return `${Number(n.toPrecision(3))} ${units[unit]}`;
 }
 
-function threshold(used: number, target: number | null, rate: number | null, reason: string) {
-  if (!target) return { days: Infinity, text: 'Unknown' };
-  const days = used >= target ? 0 : rate === null ? Infinity : Math.ceil((target - used) / rate);
-  const eta = days === 0 ? 'Reached' : days === Infinity ? reason : days > 365 ? '>365 d' : `~${days} d`;
-  return { days, text: `${amount(target)} · ${eta}` };
+/** `age` is how many days ago `used` was measured. An estimate that has passed since then is 0 days, but not `reached`. */
+function threshold(used: number, target: number | null, rate: number | null, reason: string, age: number) {
+  if (!target) return { days: Infinity, reached: false, eta: 'Unknown', text: 'Unknown' };
+  const reached = used >= target;
+  const days = reached ? 0 : rate === null ? Infinity : Math.max(0, Math.ceil((target - used) / rate - age));
+  const eta = reached ? 'Reached' : days === 0 ? 'Due now' : days === Infinity ? reason : days > 365 ? '>365 d' : `~${days} d`;
+  return { days, reached, eta, text: `${amount(target)} · ${eta}` };
 }
 
 /** Change in total tracked storage across the window, from the same totals as the trend chart. */
@@ -125,10 +140,35 @@ function storageAdded(history: { at: number; data: Daily }[]): Kpi {
     `Change in total storage across tracked sites from ${day(first.at)} to ${day(last.at)}.`);
 }
 
+/** `send` and `receive` are days from now, not from the report. */
+interface Limits { id: string; send: number; receive: number; reached: boolean; evaluated: boolean; short: boolean }
+
+const isNear = (r: Pick<Limits, 'send' | 'receive'>) => r.send <= SEND_DAYS || r.receive <= RECEIVE_DAYS;
+
+/** Mailboxes that stop sending or receiving soon. A zero needs an evaluation of every mailbox. */
+function enforcedKpi(results: Limits[], unreadable: number, asOf: string): Kpi {
+  const label = INSIGHT_KPIS.I14[0];
+  const near = results.filter(isNear);
+  const open = unreadable + results.filter((r) => !r.evaluated && !isNear(r)).length;
+  const hint = `Send limit within ${SEND_DAYS} days or receive limit within ${RECEIVE_DAYS} days, or already reached. Estimated from usage history up to the ${asOf.slice(0, 10)} report.${open ? ` ${open} not evaluated.` : ''}`;
+  if (!near.length && open) {
+    return kpi(label, 'n/a', 'in', results.some((r) => r.short) ? 'Building history' : 'Incomplete',
+      `${hint} Needs ${MIN_DATES} report dates in ${WINDOW} days and unchanged quotas.`);
+  }
+  const critical = near.some((r) => r.send === 0 || r.receive <= RECEIVE_DAYS);
+  const reached = near.filter((r) => r.reached).length;
+  const card = kpi(label, near.length, critical ? 'cr' : near.length ? 'wn' : 'ok',
+    reached ? `${reached} at limit` : near.length ? 'Review' : 'Healthy', hint);
+  return near.length ? { ...card, action: KPI_ACTIONS.mailboxes } : card;
+}
+
+/** `tags` are the counts that are known. `evaluated` has every mailbox that the forecast could judge. */
+export interface CapacityScope { tags: string[]; evaluated: Set<string> }
+
 export async function capacity(
   tid: string, service: 'exchange' | 'sharepoint', rows: Row[], now = Date.now(),
-  /** Gets every row that the KPI counts. Snapshots are kept for months, so only the top rows go in the table. */
-  onList?: (rows: CapacityRow[]) => void,
+  /** Gets every row that a KPI or the 30-day forecast counts. Snapshots are kept for months, so only the top rows go in the table. */
+  onList?: (rows: CapacityRow[], scope: CapacityScope) => void,
 ): Promise<InsightResult> {
   const mailbox = service === 'exchange';
   const id = mailbox ? 'I14' : 'I06';
@@ -195,14 +235,16 @@ export async function capacity(
   }
   history.push({ at: latest, data: current });
   const total = active.length + invalid;
+  // A usage report can be a week old, so mailbox estimates count from now. Site estimates count from the report.
+  const age = mailbox ? (now - latest) / DAY : 0;
   let enough = 0;
   let changed = 0;
   let unknown = 0;
   let projected = 0;
   const results = Array.from(labels, ([key, { id: objectId, label: name }]) => {
     const sample = current[key];
-    const { used, limit, warning } = sample;
-    const { dates, growth, stable } = trend(history, key, sample);
+    const { used, limit, warning, receive } = sample;
+    const { dates, receiveDates, growth, stable } = trend(history, key, sample);
     const valid = limit !== null && (!mailbox || (typeof warning === 'number' && warning <= limit));
     if (growth !== null) enough++;
     if (!valid) unknown++;
@@ -211,24 +253,39 @@ export async function capacity(
     if (rate !== null) projected++;
     const reason = !stable ? (mailbox ? 'Quota changed' : 'Allocation changed') :
       growth === null ? `${dates}/${MIN_DATES} dates` : 'No positive growth';
-    const end = threshold(used, valid ? limit : null, rate, reason);
-    const warn = threshold(used, valid ? warning ?? null : null, rate, reason);
+    // Each enforced limit is used when it does not contradict the other quotas.
+    const sendOk = mailbox && limit !== null && (warning ?? 0) <= limit && (!receive || limit <= receive);
+    const receiveOk = mailbox && Boolean(receive) && Math.max(warning ?? 0, limit ?? 0) <= receive!;
+    const enforcedRate = stable && growth !== null && growth > 0 ? growth : null;
+    const end = threshold(used, valid || sendOk ? limit : null, mailbox ? enforcedRate : rate, reason, age);
+    const enoughReceive = receiveDates >= MIN_DATES;
+    const stop = threshold(used, receiveOk ? receive! : null, enoughReceive ? enforcedRate : null,
+      stable && !enoughReceive ? `${receiveDates}/${MIN_DATES} dates` : reason, age);
+    const warn = threshold(used, valid ? warning ?? null : null, rate, reason, age);
     const percent = limit ? `${Number((100 * used / limit).toFixed(1))}%` : 'Unknown';
     const cells = [
       name, amount(used), growth === null ? `${dates}/${MIN_DATES} dates` : amount(growth),
-      ...(mailbox ? [warn.text] : [percent]), end.text,
+      ...(mailbox ? [warn.text] : [percent]), end.text, ...(mailbox ? [stop.text] : []),
     ];
-    return { id: objectId, cells, days: Math.min(warn.days, end.days), end: end.days, growth: growth ?? -Infinity };
+    return {
+      id: objectId, cells, days: Math.min(warn.days, end.days, stop.days), end: end.days, growth: growth ?? -Infinity,
+      send: mailbox ? end.days : Infinity, receive: stop.days, reached: end.reached || stop.reached, limits: `${end.eta} · ${stop.eta}`,
+      evaluated: sendOk && receiveOk && stable && growth !== null && enoughReceive,
+      short: growth === null || !enoughReceive,
+    };
   });
   results.sort((a, b) => a.days - b.days || a.end - b.end || b.growth - a.growth);
   const review = results.filter(r => r.days <= REVIEW_DAYS).length;
   const state = labels.size < total || unknown || changed ? 'incomplete' : enough < labels.size ? 'warming' : 'ready';
-  const status = mailbox && results.some(r => r.end === 0) ? 'cr' : review ? 'wn' : state === 'ready' ? 'ok' : 'in';
+  const enforced = mailbox ? enforcedKpi(results, total - labels.size, asOf!) : null;
+  // The card owns the warning. A limit that is further away is information for the Insights page.
+  const status = enforced ? (enforced.status === 'cr' || enforced.status === 'wn' ? enforced.status : review || state !== 'ready' ? 'in' : 'ok')
+    : review ? 'wn' : state === 'ready' ? 'ok' : 'in';
   const scope = mailbox ? 'Primary only; estimates are not outage dates.' :
     'Reported allocation only; enforcement and tenant pool are unknown.';
   const hasCount = review > 0 || state === 'ready';
   const detail = [
-    hasCount && `${review} at a threshold or estimated within ${REVIEW_DAYS} days of the report.`,
+    hasCount && `${review} at a threshold or estimated within ${REVIEW_DAYS} days${mailbox ? '' : ' of the report'}.`,
     projected ? `${projected} projected using positive median daily growth.` :
       state === 'ready' ? 'No positive median daily growth.' : 'No reliable projections yet.',
     labels.size < total && `${total - labels.size} invalid or ambiguous rows.`,
@@ -241,12 +298,15 @@ export async function capacity(
     state === 'warming' ? 'Collect at least 10 distinct report dates in 14 days.' : 'Continue monitoring daily usage.';
   const coverage = `${labels.size}/${total} usable rows; ${enough} with ≥${MIN_DATES} dates in ${WINDOW} days`;
   const columns = [mailbox ? 'Mailbox' : 'Site', 'Used', 'Median growth/day',
-    ...(mailbox ? ['Warning · ETA', 'Prohibit send · ETA'] : ['% allocated', 'Reported allocation · ETA'])];
-  // Soonest first, so these are exactly the rows that the KPI counts.
-  if (hasCount) onList?.(results.slice(0, review).map(({ id: rowId, cells }) => ({
-    id: rowId, label: cells[0], used: cells[1], end: cells[4],
+    ...(mailbox ? ['Warning · ETA', 'Prohibit send · ETA', 'Prohibit receive · ETA'] : ['% allocated', 'Reported allocation · ETA'])];
+  const tags = [...(hasCount ? ['review'] : []), ...(enforced && enforced.value !== 'n/a' ? ['enforced'] : [])];
+  const evaluated = new Set(results.filter((r) => r.evaluated || isNear(r)).map((r) => r.id));
+  // Soonest first, so these are exactly the rows within 30 days. They include those on the mailbox card.
+  if (tags.length || evaluated.size) onList?.(results.slice(0, review).map(({ id: rowId, cells, limits, ...row }) => ({
+    id: rowId, label: cells[0], used: cells[1], end: mailbox ? limits : cells[4],
+    tags: isNear(row) ? ['review', 'enforced'] : ['review'],
     fields: [...columns.slice(1).map((column, i) => ({ label: column, value: cells[i + 1] })), { label: 'Report date', value: asOf!.slice(0, 10) }],
-  })));
+  })), { tags, evaluated });
   const charts: ServiceChart[] = [];
   if (!mailbox && history.length >= 2) {
     const pointsSeries = history.map(({ at, data }) => {
@@ -269,11 +329,11 @@ export async function capacity(
   }
   return {
     evidence: { id, title, state, asOf, coverage, confidence: hasCount || projected ? 'medium' : 'unknown', action, detail, status },
-    kpis: [opens(kpi(label, hasCount ? review : 'n/a', status, !hasCount ? 'No data' : status === 'cr' ? 'Action needed' : review ? 'Review' : 'Healthy', detail),
-      mailbox ? 'mailboxes-to-review' : 'sites-to-review'), ...(mailbox ? [] : [storageAdded(history)])],
+    kpis: enforced ? [opens(enforced, 'mailboxes-near-limit')]
+      : [opens(kpi(label, hasCount ? review : 'n/a', status, !hasCount ? 'No data' : review ? 'Review' : 'Healthy', detail), 'sites-to-review'), storageAdded(history)],
     charts,
     tables: [{
-      title: `${title} · estimates from ${asOf!.slice(0, 10)}`,
+      title: `${title} · ${mailbox ? 'usage' : 'estimates'} from ${asOf!.slice(0, 10)}`,
       columns,
       rows: results.slice(0, TABLE_ROWS).map(r => r.cells),
     }],

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mfaReport } from '../collectors/mfa';
 import type { PostureCheck } from './types';
 
 const text = z.string().trim().min(1);
@@ -248,17 +249,12 @@ export const policies: PostureCheck[] = [
     id: 'mfaReadiness', service: 'entra', title: 'MFA registration and capability',
     refs: ['CIS.M365.5.2.3.4'], permissions: ['AuditLog.Read.All'],
     async run(g) {
-      const users = await g.list<unknown>('/reports/authenticationMethods/userRegistrationDetails');
-      const registration = z.object({ isMfaRegistered: z.boolean(), isMfaCapable: z.boolean(), isAdmin: z.boolean() });
-      let capable = 0, registered = 0, adminsMissing = 0;
-      for (const item of users) {
-        const user = registration.parse(item);
-        if (user.isMfaCapable && !user.isMfaRegistered) throw new Error('Inconsistent MFA report');
-        if (user.isMfaRegistered) registered++;
-        if (user.isMfaCapable) capable++;
-        else if (user.isAdmin) adminsMissing++;
-      }
+      const { users, registered, capable, adminsNotCapable: { length: adminsMissing } } = await mfaReport(g);
+      if (users.some((user) => user.isMfaCapable && !user.isMfaRegistered)) throw new Error('Inconsistent MFA report');
       return {
+        // The KPIs count admins and unregistered users. Other users with an unusable method are only
+        // here, but they must not repeat the critical warning that the admin KPI already gives.
+        ...(!adminsMissing && capable < registered ? { beyondKpi: true as const } : {}),
         status: !users.length ? 'in' : adminsMissing ? 'cr' : capable < users.length ? 'wn' : 'ok',
         detail: users.length ? `${capable}/${users.length} MFA capable; ${registered} registered, ${registered - capable} registered but not capable. ${adminsMissing} admins not capable.`
           : 'No registration records returned.',

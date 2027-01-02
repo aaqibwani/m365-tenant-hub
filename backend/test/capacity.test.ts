@@ -47,9 +47,10 @@ describe('I14 primary mailbox forecast', () => {
     expect(repeat.kpis[0].value).toBe('n/a');
     expect(repeat.tables[0].rows[0][2]).toBe('9/10 dates');
     const result = await capacity('t', 'exchange', [{ ...mailbox(9), userPrincipalName: 'User@Example.com' }], time(11));
-    expect(result.evidence).toMatchObject({ id: 'I14', state: 'ready', status: 'wn', asOf: new Date(time(9)).toISOString() });
-    expect(result.tables[0].rows[0]).toEqual(['user@example.com', '90 B', '10 B', '120 B · ~3 d', '200 B · ~11 d']);
-    expect(result.kpis[0].value).toBe('1');
+    expect(result.evidence).toMatchObject({ id: 'I14', state: 'ready', status: 'in', asOf: new Date(time(9)).toISOString() });
+    expect(result.tables[0].rows[0]).toEqual(['user@example.com', '90 B', '10 B', '120 B · ~1 d', '200 B · ~9 d', '300 B · ~19 d']);
+    expect(result.evidence.detail).toContain('1 at a threshold or estimated within 30 days');
+    expect(result.kpis[0]).toMatchObject({ value: '0', status: 'ok' });
     expect(readPoints).toHaveBeenLastCalledWith('t', expect.any(String), time(-4), time(9));
     const replaced = await capacity('t', 'exchange', [{ ...mailbox(9), createdDate: date(9) }], time(9));
     expect(replaced.tables[0].rows[0][2]).toBe('1/10 dates');
@@ -65,20 +66,20 @@ describe('I14 primary mailbox forecast', () => {
     expect(Object.keys(daily)).toHaveLength(12);
     for (const [key, measurement] of Object.entries(daily)) {
       expect(key).toMatch(/^[a-f0-9]{64}$/);
-      expect(measurement).toEqual({ used: expect.any(Number), warning: 120, limit: 200 });
+      expect(measurement).toEqual({ used: expect.any(Number), warning: 120, limit: 200, receive: 300 });
     }
     expect(out.tables[0].rows).toHaveLength(8);
     expect(out.tables[0].rows[0][4]).toContain('Reached');
-    expect(out.kpis[0].value).toBe('6');
+    expect(out.kpis[0].value).toBe('2');
   });
 
   it('lists every counted mailbox but keeps eight in the snapshot', async () => {
     const rows = Array.from({ length: 60 }, (_, i) => ({ ...mailbox(0), userPrincipalName: `u${i}@example.com`, storageUsedInBytes: 200 }));
     const onList = vi.fn();
     const out = await capacity('t', 'exchange', rows, time(0), onList);
-    expect(out.kpis[0]).toMatchObject({ value: '60', listKey: 'mailboxes-to-review' });
+    expect(out.kpis[0]).toMatchObject({ value: '60', listKey: 'mailboxes-near-limit' });
     expect(onList.mock.calls[0][0]).toHaveLength(60);
-    expect(onList.mock.calls[0][0][0]).toMatchObject({ used: '200 B', end: '200 B · Reached' });
+    expect(onList.mock.calls[0][0][0]).toMatchObject({ used: '200 B', end: 'Reached · 1/10 dates', tags: ['review', 'enforced'] });
     expect(out.tables[0].rows).toHaveLength(8);
     expect(new Set(JSON.stringify(out).match(/u\d+@example/g)).size).toBe(8);
     expect(out.evidence.status).toBe('cr');
@@ -115,9 +116,10 @@ describe('I14 primary mailbox forecast', () => {
       { ...mailbox(9), userPrincipalName: 'invalid@example.com', prohibitSendQuotaInBytes: 50 },
     ], time(9));
     expect(out.evidence.state).toBe('incomplete');
-    expect(out.kpis[0].value).toBe('1');
+    expect(out.evidence.detail).toContain('1 at a threshold');
+    expect(out.kpis[0]).toMatchObject({ value: 'n/a', statusText: 'Building history' });
     expect(out.tables[0].rows.find(r => r[0] === 'new@example.com')?.[4]).toContain('1/10 dates');
-    expect(out.tables[0].rows.find(r => r[0] === 'invalid@example.com')?.slice(3)).toEqual(['Unknown', 'Unknown']);
+    expect(out.tables[0].rows.find(r => r[0] === 'invalid@example.com')?.slice(3)).toEqual(['Unknown', 'Unknown', '300 B · 1/10 dates']);
   });
 });
 

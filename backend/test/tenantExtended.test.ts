@@ -10,8 +10,15 @@ const dateOffset = (days: number) => isoOffset(days).slice(0, 10);
 const kpiOf = (out: { kpis: { label: string; value: string; status: string }[] }, label: string) =>
   out.kpis.find((k) => k.label === label)!;
 
+/** Answers the incident and alert queues. Without incidents, access to them is denied. */
+const queues = (incidents: object[] | null, alerts: object[] = []) => async (path: string) => {
+  if (path.startsWith('/security/alerts_v2')) return { rows: alerts, truncated: false };
+  if (!incidents) throw new Error('Graph 403');
+  return { rows: incidents, truncated: false };
+};
+
 describe('health, intune, defender, and onedrive collectors', () => {
-  it('maps real Microsoft Graph service names and caps message center paging in health', async () => {
+  it('maps real Microsoft Graph service names and reads all message center pages in health', async () => {
     const list = vi.fn(async (path: string, _maxPages?: number) => {
       if (path.includes('/issues')) {
         return [
@@ -38,20 +45,20 @@ describe('health, intune, defender, and onedrive collectors', () => {
     expect(kpiOf(out, 'Active incidents').value).toBe('2');
     expect(kpiOf(out, 'Workloads with open issues').value).toBe('3');
     expect(kpiOf(out, 'Active advisories').value).toBe('2');
-    expect(kpiOf(out, 'Message center changes needing action').value).toBe('1');
+    expect(kpiOf(out, 'Message center changes needing action')).toMatchObject({ value: '2', statusText: '1 overdue' });
+    expect(kpiOf(out, 'Workloads with open issues').status).toBe('in');
     expect(out.healthItems?.issues).toHaveLength(4);
     expect(out.healthItems?.messages).toHaveLength(2);
     expect(out.healthItems?.messages[0]?.body).toBe('Action required\nUpdate connectors.');
-    expect(list).toHaveBeenCalledWith('/admin/serviceAnnouncement/messages?$top=100', 1);
+    expect(list).toHaveBeenCalledWith('/admin/serviceAnnouncement/messages?$top=100');
     expect(out.charts).toBeUndefined();
   });
 
-  it('normalizes 0001-01-01 APNs sentinel, formats expired certs, and caps the device list in intune', async () => {
-    const sample = vi.fn(async () => ({ rows: [{ deviceName: 'Laptop-1', operatingSystem: 'Windows' }], truncated: false }));
+  it('normalizes 0001-01-01 APNs sentinel, formats expired certs, and reads the shared device inventory in intune', async () => {
+    const list = vi.fn(async (_path: string) => [{ deviceName: 'Laptop-1', operatingSystem: 'Windows', complianceState: 'noncompliant' }]);
     const base = {
       count: vi.fn(async () => 1),
-      list: vi.fn(async () => []),
-      sample,
+      list,
     };
 
     const unconfigured = await intune({
@@ -59,7 +66,8 @@ describe('health, intune, defender, and onedrive collectors', () => {
       get: vi.fn(async () => ({ expirationDateTime: '0001-01-01T00:00:00Z' })),
     } as unknown as Graph, 't');
     expect(kpiOf(unconfigured, 'Apple push certificate').value).toBe('n/a');
-    expect(sample).toHaveBeenCalledWith(expect.stringContaining("complianceState eq 'noncompliant'&$select=id,deviceName"), 5000);
+    expect(list).toHaveBeenCalledWith(expect.stringContaining('/deviceManagement/managedDevices?$select=id,deviceName'));
+    expect(kpiOf(unconfigured, 'Non-compliant devices').value).toBe('1');
 
     const expired = await intune({
       ...base,
@@ -72,10 +80,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
 
   it('keeps Defender alerts visible when SecurityIncident.Read.All is denied', async () => {
     const g = {
-      list: async () => { throw new Error('Graph 403'); },
-      get: async () => ({
-        value: [{ title: 'Phish', severity: 'high', serviceSource: 'microsoftDefenderForOffice365' }],
-      }),
+      sample: queues(null, [{ title: 'Phish', severity: 'high' }]),
       hunt: async () => { throw new Error('Graph 403'); },
     } as unknown as Graph;
     const out = await defender(g, 't');
@@ -95,15 +100,15 @@ describe('health, intune, defender, and onedrive collectors', () => {
       QUARANTINED: 64,
     }]);
     const g = {
-      list: async () => [],
-      get: async () => ({ value: [] }),
+      sample: queues([]),
       hunt,
     } as unknown as Graph;
 
     const out = await defender(g, 't');
     // The second query lists the quarantined messages. These rows do not fit it, so no list opens.
-    expect(hunt).toHaveBeenCalledTimes(2);
-    expect(kpiOf(out, 'QUARANTINED emails')).not.toHaveProperty('listKey');
+    // The third query counts malicious mail in the Inbox.
+    expect(hunt).toHaveBeenCalledTimes(3);
+    expect(kpiOf(out, 'Emails last seen in quarantine')).not.toHaveProperty('listKey');
     const query = (hunt.mock.calls[0] as unknown as [string])[0];
     expect(query).toContain('EmailEvents');
     expect(query).toContain('parse_json(ConfidenceLevel)');
@@ -115,7 +120,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
     expect(query).toContain('SPOOF =');
     expect(query).toContain('QUARANTINED =');
 
-    expect(kpiOf(out, 'QUARANTINED emails')).toMatchObject({ value: '64', status: 'in', statusText: '30 days' });
+    expect(kpiOf(out, 'Emails last seen in quarantine')).toMatchObject({ value: '64', status: 'in', statusText: '30 days' });
     expect(out.kpis.some((k) => k.label === 'SPAM emails')).toBe(false);
     expect(query).toContain('by Day = format_datetime');
   });
@@ -128,15 +133,12 @@ describe('health, intune, defender, and onedrive collectors', () => {
       { Day: day0, SPAM: 60, HSPM: 15, PHISH: 8, HPHISH: 3, MALWARE: 0, SPOOF: 4, QUARANTINED: 25 },
     ]);
     const g = {
-      list: async () => [{ title: 'Inc 1', severity: 'high', createdDateTime: isoOffset(-1) }],
-      get: async () => ({
-        value: [{ title: 'Alert 1', severity: 'medium', serviceSource: 'microsoftDefenderForOffice365' }],
-      }),
+      sample: queues([{ title: 'Inc 1', severity: 'high', createdDateTime: isoOffset(-1) }], [{ title: 'Alert 1', severity: 'medium' }]),
       hunt,
     } as unknown as Graph;
 
     const out = await defender(g, 't');
-    expect(kpiOf(out, 'QUARANTINED emails').value).toBe('40');
+    expect(kpiOf(out, 'Emails last seen in quarantine').value).toBe('40');
 
     const threatChart = out.charts?.find((c) => c.id === 'defender-email-threats-30d');
     const quarantineChart = out.charts?.find((c) => c.id === 'defender-quarantined-30d');
@@ -154,13 +156,12 @@ describe('health, intune, defender, and onedrive collectors', () => {
       expect(quarantineChart.points).toHaveLength(30);
       expect(quarantineChart.points[29]?.values.QUARANTINED).toBe(25);
     }
-    expect(severityChart?.kind).toBe('bars');
+    expect(severityChart?.kind).toBe('grouped-bars');
   });
 
   it('degrades email threat KPIs when hunting returns malformed rows', async () => {
     const g = {
-      list: async () => [],
-      get: async () => ({ value: [] }),
+      sample: queues([]),
       hunt: async () => [{ SPAM: -1 }],
     } as unknown as Graph;
 

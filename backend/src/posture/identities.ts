@@ -90,6 +90,8 @@ const appRegistrations: PostureCheck = {
     }
     return {
       status: secrets || expired || soon || long || implicit || orphaned ? 'wn' : unknown || !apps.length ? 'in' : 'ok',
+      // The KPIs count only credentials that expired or expire within 30 days.
+      ...(secrets || long || implicit || orphaned ? { beyondKpi: true as const } : {}),
       detail: `Expired credentials: ${expired}; expiring within 30 days: ${soon}; active certificates valid over 365 days: ${long}. ` +
         `Secrets: ${secrets}; apps allowing implicit access tokens: ${implicit}; ownerless apps: ${orphaned}.`,
       coverage: `${apps.length} registrations; ${unknown} unknown credential dates or grant settings. Counts can overlap.`,
@@ -252,6 +254,8 @@ function riskCheck(feed: string, title: string, refs: string[], permission: stri
       }
       return {
         status: high || compromised ? 'cr' : open ? 'wn' : unknown ? 'in' : 'ok',
+        // The KPI counts high-risk users in the at-risk state only.
+        ...(user && (compromised || open > high) ? { beyondKpi: true as const } : {}),
         detail: `${open} unresolved: ${high} high, ${medium} medium, ${open - high - medium} other or hidden. ${compromised} confirmed compromised.`,
         coverage: `${rows.length} ID Protection records; ${unknown} unknown states. ` +
           (user ? `${deleted} deleted users excluded.` : 'Deletion status not supplied by this feed.'),

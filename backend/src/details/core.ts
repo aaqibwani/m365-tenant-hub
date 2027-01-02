@@ -72,6 +72,7 @@ export const LIST_RULES: Record<DetailSource, { role: 'reader' | 'trace'; permis
   teams: { role: 'reader', permission: 'Team.ReadBasic.All and Reports.Read.All' },
   'teams-apps': { role: 'reader', permission: 'AppCatalog.Read.All' },
   devices: { role: 'reader', permission: 'DeviceManagementManagedDevices.Read.All' },
+  'grace-devices': { role: 'reader', permission: 'DeviceManagementManagedDevices.Read.All' },
   incidents: { role: 'reader', permission: 'SecurityIncident.Read.All' },
   'mail-alerts': { role: 'reader', permission: 'SecurityAlert.Read.All' },
   quarantine: { role: 'trace', permission: 'ThreatHunting.Read.All' },
@@ -82,12 +83,21 @@ export const LIST_RULES: Record<DetailSource, { role: 'reader' | 'trace'; permis
   'site-storage': { role: 'reader', permission: 'Reports.Read.All' },
   'mailbox-capacity': { role: 'reader', permission: 'Reports.Read.All' },
   'site-growth': { role: 'reader', permission: 'Reports.Read.All' },
+  'ownerless-sites': { role: 'reader', permission: 'Group.Read.All and Sites.Read.All' },
   drives: { role: 'reader', permission: 'Reports.Read.All' },
   users: { role: 'reader', permission: 'User.Read.All' },
   'users-without-mfa': { role: 'reader', permission: 'AuditLog.Read.All' },
   'risky-users': { role: 'reader', permission: 'IdentityRiskyUser.Read.All' },
   credentials: { role: 'reader', permission: 'Application.Read.All' },
   skus: { role: 'reader', permission: 'LicenseAssignment.Read.All' },
+  'license-errors': { role: 'reader', permission: 'User.Read.All' },
+  'expiring-apps': { role: 'reader', permission: 'Application.Read.All' },
+  'team-ownership': { role: 'reader', permission: 'Group.Read.All and User.Read.All' },
+  'site-ownership': { role: 'reader', permission: 'Group.Read.All, User.Read.All and Sites.Read.All' },
+  'dormant-teams': { role: 'reader', permission: 'Reports.Read.All, Group.Read.All, User.Read.All and Sites.Read.All' },
+  'dormant-sites': { role: 'reader', permission: 'Reports.Read.All, Group.Read.All, User.Read.All and Sites.Read.All' },
+  'inbox-threats': { role: 'trace', permission: 'ThreatHunting.Read.All' },
+  'enrollment-failures': { role: 'reader', permission: 'DeviceManagementManagedDevices.Read.All' },
 };
 
 export const canReadList = (user: User, rule: { role: 'reader' | 'trace' }) =>
@@ -103,6 +113,7 @@ export function listForRoute(service: string, key: string) {
 export const listInput = z.object({
   page: z.number().int().min(1).max(Math.ceil(DETAIL_MAX_ITEMS / DETAIL_PAGE_SIZE)).default(1),
   search: z.string().max(DETAIL_MAX_SEARCH).default(''),
+  platform: z.string().min(1).max(256).optional(),
 }).strict();
 
 export const itemInput = z.object({ ref: z.string().regex(/^[A-Za-z0-9_-]{22}$/) }).strict();

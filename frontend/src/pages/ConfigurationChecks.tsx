@@ -1,9 +1,10 @@
-import { SERVICES, type PostureFinding, type ServiceKey } from '@hub/shared';
+import { exchangeCheckRows, missingExchangeChecks, SERVICES, type PostureFinding, type ServiceKey } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { DataTable, Header, StatePanel, StatusChip, worst } from '../components';
+import { Header, StatePanel, StatusChip, worst } from '../components';
+import { CHECK_RANK, CheckRow } from '../components/Posture';
 import { ServiceLogo } from '../components/ServiceLogo';
 import { dashboardClient } from '../data/client';
 
@@ -11,17 +12,19 @@ type CheckFilter = 'all' | 'attention' | 'gaps' | 'healthy';
 
 interface ServiceCheck extends PostureFinding {
   service: ServiceKey;
+  /** Read from the Exchange configuration. Its details are on the Exchange page. */
+  fromExchange?: true;
 }
-
-const RANK = { cr: 0, wn: 1, in: 2, ok: 3 } as const;
-const STATE_LABEL = {
-  unavailable: 'Unavailable',
-  incomplete: 'Incomplete',
-  delayed: 'Out of date',
-} as const;
 
 const serviceLabel = (key: ServiceKey) =>
   SERVICES.find((s) => s.key === key)?.label ?? key;
+
+const MISSING_TEXT = {
+  failed: 'They could not be loaded.',
+  pending: 'They are still being collected.',
+  notCollected: 'They have not been collected yet.',
+  notConfigured: 'Connector, transport rule and forwarding checks are not set up for this tenant, so the results below do not cover them.',
+};
 
 const needsReview = (row: PostureFinding) => row.status === 'wn' || row.status === 'cr';
 
@@ -60,9 +63,17 @@ export default function ConfigurationChecks() {
       query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 : false,
   });
 
+  // A separate request, so that a failure leaves the other checks on the page.
+  const exchange = useQuery({
+    queryKey: ['exchange-configuration'],
+    queryFn: () => dashboardClient.getExchangeConfiguration(),
+    refetchInterval: (query) => (query.state.data?.pending ? 4000 : 60_000),
+  });
+  const exchangeMissing = missingExchangeChecks(exchange.data, !!exchange.error);
+
   const refresh = useMutation({
     mutationFn: () => dashboardClient.refreshAll(),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['overview'] }),
+    onSuccess: () => Promise.all([['overview'], ['exchange-configuration']].map((queryKey) => qc.invalidateQueries({ queryKey }))),
   });
 
   const allChecks = useMemo<ServiceCheck[]>(() => {
@@ -73,8 +84,9 @@ export default function ConfigurationChecks() {
         list.push({ ...finding, service: snap.service });
       }
     }
-    return list.sort((a, b) => RANK[a.status] - RANK[b.status] || a.title.localeCompare(b.title));
-  }, [q.data]);
+    for (const finding of exchangeCheckRows(exchange.data)) list.push({ ...finding, service: 'exchange', fromExchange: true });
+    return list.sort((a, b) => CHECK_RANK[a.status] - CHECK_RANK[b.status] || a.title.localeCompare(b.title));
+  }, [q.data, exchange.data]);
 
   const counts = useMemo(() => {
     let attention = 0;
@@ -126,16 +138,16 @@ export default function ConfigurationChecks() {
     return [...map.entries()]
       .map(([service, items]) => {
         const reviews = items.filter(needsReview);
-        const unknown = items.filter((r) => r.status === 'in').length;
+        const unknown = items.some((r) => r.status === 'in') || (service === 'exchange' && (!exchange.data?.sections.length || !!exchange.error));
         const groupStatus = reviews.length ? worst(reviews) : unknown ? 'in' : 'ok';
         return { service, items, reviewCount: reviews.length, groupStatus };
       })
       .sort(
         (a, b) =>
-          RANK[a.groupStatus] - RANK[b.groupStatus] ||
+          CHECK_RANK[a.groupStatus] - CHECK_RANK[b.groupStatus] ||
           serviceLabel(a.service).localeCompare(serviceLabel(b.service)),
       );
-  }, [filtered]);
+  }, [filtered, exchange.data, exchange.error]);
 
   const collectedAt = useMemo(() => {
     let latest: string | undefined;
@@ -258,6 +270,19 @@ export default function ConfigurationChecks() {
         />
       )}
 
+      {q.data && exchangeMissing && (serviceFilter === 'all' || serviceFilter === 'exchange') && (
+        <StatePanel
+          state={exchangeMissing === 'failed' ? 'failed' : exchangeMissing === 'notConfigured' ? 'unsupported' : 'empty'}
+          title="Exchange configuration checks are missing"
+          description={`${MISSING_TEXT[exchangeMissing]} The other checks are not affected.`}
+          action={exchangeMissing === 'failed' ? (
+            <button className="button secondary" type="button" onClick={() => void exchange.refetch()}>Try again</button>
+          ) : exchangeMissing === 'notConfigured' ? (
+            <Link className="text-link" to="/exchange?tab=configuration">Open the setup steps</Link>
+          ) : undefined}
+        />
+      )}
+
       {q.data && (
         filtered.length === 0 ? (
           <StatePanel
@@ -314,36 +339,10 @@ export default function ConfigurationChecks() {
                   {isOpen && (
                     <div className="posture config-group-body">
                       {items.map((f) => (
-                        <details key={`${f.service}:${f.id}`}>
-                          <summary>
-                            <span className="posture-line">
-                              <strong>{f.title}</strong>
-                              <StatusChip s={f.status}>
-                                {f.state === 'ready' ? undefined : STATE_LABEL[f.state]}
-                              </StatusChip>
-                            </span>
-                          </summary>
-                          <p><strong>Action:</strong> {f.action}</p>
-                          {f.table?.rows.length ? <DataTable t={f.table} /> : null}
-                          <p className="caption">
-                            Check: <code>{f.id}</code>
-                            {f.refs.length > 0 && ' · Related tests: '}
-                            {f.refs.map((ref) =>
-                              ref.startsWith('MP.') ? (
-                                <span key={ref}>{ref} </span>
-                              ) : (
-                                <a
-                                  key={ref}
-                                  href={`https://maester.dev/docs/tests/${encodeURIComponent(ref)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {ref}{' '}
-                                </a>
-                              ),
-                            )}
-                          </p>
-                        </details>
+                        <CheckRow
+                          key={`${f.service}:${f.id}`} check={f}
+                          link={f.fromExchange && <Link className="text-link" to="/exchange?tab=security">View details on the Exchange page</Link>}
+                        />
                       ))}
                     </div>
                   )}

@@ -1,6 +1,6 @@
 # Configuration & risk insights
 
-These are observations from commercial Microsoft Graph v1.0, not an execution of Maester. A related test ID explains the intent, not full equivalence. Counts in the Hub can overlap across checks. Do not use them as a compliance score. No tickets, uploaded results, PowerShell, TCM snapshots, admin REST, beta, delegated permissions, or new packages are required.
+These are observations from commercial Microsoft Graph v1.0, plus an optional [Exchange configuration](#exchange-configuration) read, not an execution of Maester. A related test ID explains the intent, not full equivalence. Counts in the Hub can overlap across checks. Do not use them as a compliance score. The Graph checks need no tickets, uploaded results, PowerShell, TCM snapshots, admin REST, beta, delegated permissions, or new packages.
 
 ## Rollout on Render
 
@@ -14,9 +14,76 @@ These are observations from commercial Microsoft Graph v1.0, not an execution of
 3. Save and restart the backend. Deploy the corresponding frontend. Refresh the relevant services or wait for the scheduled collection. On Overview, open **Configuration & risk insights**, then expand a check on the service page to see the next step, scope, permissions, related tests and any supporting records. Test ID search is available on longer lists.
 4. Compare with the same scope and time window in the source portal. Check consent denial, incomplete paging, unknown states, throttling and stale data in staging. No database migration is needed for these new checks. Remove the individual IDs and restart to disable them; `{}` disables **all** Graph opt-ins, including operational ones. Revoke unneeded consent separately.
 
+## Exchange configuration
+
+The **Configuration** and **Security findings** tabs on the Exchange page read accepted domains, inbound and outbound connectors, transport rules, remote domains and organization settings. This is separate from `GRAPH_INSIGHTS` and needs no feature ID. Until it is set up, the tabs show **Not configured** and the Hub makes no Exchange calls.
+
+**The route is undocumented.** The Hub calls `https://outlook.office365.com/adminapi/beta/{tenant}/InvokeCommand`, which the Exchange Online PowerShell module uses. Microsoft does not document or support it for other clients, and it may change or stop without notice. If it does, these tabs show **Collection failed**; Graph data is not affected. The code allows only six `Get-` commands, without parameters.
+
+### Set up
+
+1. In the Hub's app registration, add the **application** permission **APIs my organization uses > Office 365 Exchange Online > `Exchange.ManageAsApp`**. On a multitenant registration, this also adds it to the consent request of other tenants.
+2. In each tenant, an administrator approves the updated consent. Users do not need to sign in again.
+3. In **Entra ID > Enterprise applications**, open the Hub and copy its **Object ID**. Do not use the object ID under App registrations: it is a different object, and the role will not work.
+4. In [Exchange Online PowerShell](https://learn.microsoft.com/powershell/exchange/app-only-auth-powershell-v2?view=exchange-ps#set-up-app-only-authentication), an Exchange administrator registers the app and adds it to a role group that contains only **View-Only Configuration**:
+
+   ```powershell
+   New-ServicePrincipal -AppId <client-id> -ObjectId <enterprise-application-object-id> -DisplayName "M365 Tenant Hub"
+   New-RoleGroup -Name "M365 Tenant Hub read-only" -Roles "View-Only Configuration"
+   Add-RoleGroupMember -Identity "M365 Tenant Hub read-only" -Member <enterprise-application-object-id>
+   ```
+
+5. Refresh the Exchange page. A new role can take time to apply; until then the sections show **Access denied**.
+
+`Exchange.ManageAsApp` only lets the app connect. What it can do depends on its Exchange and Entra roles, so do not assign Exchange Administrator, Global Reader or a broader role group.
+
+### Status and limits
+
+| Status | Meaning |
+|---|---|
+| Not configured | The token does not contain `Exchange.ManageAsApp` |
+| Access denied | Exchange refused the read (401 or 403) |
+| Available | The read worked. No rows means that none exist, unless the section is marked as possibly incomplete |
+| Collection failed | Any other error, an unreadable token, or the two-minute limit for the whole collection |
+
+Each section has its own status. Values that the Hub does not recognise show as **Unknown**. If Exchange adds a warning, or returns a multiple of 1,000 rows without a link to more, the section is marked as possibly incomplete. The warning text is not stored, logged or shown. The first 500 rows are stored and shown, but the checks use every row that was read.
+
+### Checks
+
+| Check | Critical | Warning | Not covered |
+|---|---|---|---|
+| Inbound connector trust (`exoInboundConnectors`) | Mail is treated as internal without an IP address or certificate restriction | Other connectors that treat mail as internal, all sender domains without a restriction, or an on-premises connector without a certificate name or with one but without required TLS | Whether the addresses and certificates are the right ones |
+| Transport rules that skip spam filtering (`exoSpamBypass`) | An enabled and enforced rule sets SCL −1 without conditions | The same with conditions | Allow lists and other ways to skip filtering; whether the conditions are strict enough |
+| Automatic forwarding to remote domains (`exoRemoteForwarding`) | Never | Never; it lists the remote domains that allow automatic forwarding | The outbound spam policy, which can still block it |
+
+What counts as a restriction depends on the connector type. For a partner connector it is `RestrictDomainsToIPAddresses`, or `RestrictDomainsToCertificate` with a certificate name. [Microsoft applies these two settings to partner connectors only](https://learn.microsoft.com/powershell/module/exchangepowershell/set-inboundconnector?view=exchange-ps), so for an on-premises connector it is `SenderIPAddresses` or `TlsSenderCertificateName`. For a partner connector, a certificate name counts only when `RequireTls` is on. For an on-premises connector with a name but without required TLS, the restriction is **Unknown**: Microsoft's page says that the name is used when TLS is required, but also that `RequireTls` applies to partner connectors only. If such a connector has no IP addresses either and treats mail as internal, the result is a warning, not critical. Check it in Exchange.
+
+Disabled connectors, disabled rules, rules in test mode, and rules that have expired or are not active yet handle no mail. They do not affect a result, but the Configuration tab still lists them with their state at collection time. A date without a time zone counts only when it has passed, or is still ahead, in every time zone. A rule with an unreadable or impossible date, such as 31 February, is treated as in effect. Any other setting that a check needs and could not be read gives **Incomplete** unless a problem was found, never Healthy.
+
+The results are on the **Security findings** tab of the Exchange page and on **Configuration checks**, where they count like any other check. Configuration checks shows the result only. The affected connectors, rules and domains stay on the Exchange page, which each result links to. If the Exchange configuration cannot be loaded, the other checks on that page are not affected. If it is not configured, the page says that these checks are missing and links to the setup steps.
+
+The checks are configuration issues, so they are not on Insights and not listed on Overview. They do count toward the Exchange status on Overview and on the Exchange page. When Overview has nothing else to list, it points to Configuration checks instead of saying **All clear**. The page does not show Healthy while the configuration is loading, failed, out of date or incomplete. **Not configured** does not change the status.
+
+### Retention and removal
+
+Only the latest result is stored, in `service_config`, separate from snapshots. Every collection replaces it. If collection stops, it is no longer shown after 24 hours (or three collection intervals, if longer) and the scheduler deletes it on its next run. Revoking the tenant in the Hub deletes it at once. It contains domain names, connector addresses and rule names, so treat it and its backups as sensitive.
+
+To remove the access, an Exchange administrator runs:
+
+```powershell
+Remove-RoleGroup -Identity "M365 Tenant Hub read-only"
+Remove-ServicePrincipal -Identity <enterprise-application-object-id>
+```
+
+Then remove `Exchange.ManageAsApp` from the app registration and revoke its consent in each tenant under **Enterprise applications > Permissions**. An access token that was already issued stays valid until it expires.
+
 ## Feature and permission matrix
 
 Paths below are relative to `https://graph.microsoft.com/v1.0`. Reads use `GET`, including GETs in JSON batches, except the fixed read-only Defender query described below. Each row lists the permissions for **that feature**, not the original service collector. Select only applicable features. An informational result may indicate unknown or partial evidence; it is not a pass.
+
+Some KPI cards own the warning for a related check, which then stays here as evidence. **Apps approaching credential expiry** does this for `appRegistrations`: it looks at the last valid credential of each app, while the check counts every credential. Thresholds and limits of these cards are in the [insights guide](graph-insights.md#kpis-confirmed-over-time).
+
+The [ownership KPIs](graph-insights.md#ownership-kpis) also store what operators enter. Those records stay in the Hub's database: every Microsoft Graph permission remains read-only.
 
 ### Exchange Online and SharePoint Online
 
@@ -85,8 +152,8 @@ Requires active Intune service and applicable platform integrations.
 
 | Feature ID | Graph application permissions | Evidence and limits |
 |---|---|---|
-| `deviceHealth` | `DeviceManagementManagedDevices.Read.All` | `/deviceManagement/managedDevices` — more than 5% noncompliant, conflict, error or in grace among evaluated devices; last sync over 30 days. Different from the I07 trend. |
-| `applePushCertificate` | `DeviceManagementServiceConfig.Read.All` | `/deviceManagement/applePushNotificationCertificate` — expiry within 30 days inclusive. |
+| `deviceHealth` | `DeviceManagementManagedDevices.Read.All` | `/deviceManagement/managedDevices` — more than 5% noncompliant among devices with a compliant or noncompliant result, more than 5% of all devices in conflict or error, or last sync over 30 days. Grace is reported separately. The I07 trend covers only devices synced within 24 hours. |
+| `applePushCertificate` | `DeviceManagementServiceConfig.Read.All` | `/deviceManagement/applePushNotificationCertificate` — critical when expired or within 7 days, warning within 30 days inclusive. |
 | `appleVppTokens` | `DeviceManagementApps.Read.All` | `/deviceAppManagement/vppTokens` — expiry, state and sync metadata, not token values. |
 | `mobileThreatConnectors` | `DeviceManagementServiceConfig.Read.All` | `/deviceManagement/mobileThreatDefenseConnectors` — partner state and heartbeat within 48 hours. |
 | `deviceCompliancePolicies` | `DeviceManagementConfiguration.Read.All` | `/deviceManagement/deviceCompliancePolicies` with assignments — supported macOS, iOS and Android settings. |
@@ -100,11 +167,17 @@ Requires the applicable Defender workload, supported subscription and workload v
 
 | Feature ID | Graph application permissions | Evidence and limits |
 |---|---|---|
-| `defenderAlerts` | `SecurityAlert.Read.All` | `/security/alerts_v2` — open, unassigned or at least 24 hours old by severity. |
-| `defenderIncidents` | `SecurityIncident.Read.All` | `/security/incidents` — open incident age and assignment, excluding redirected incidents. |
+| `defenderAlerts` | `SecurityAlert.Read.All` | `/security/alerts_v2` — open, unassigned or at least 24 hours old by severity. DLP alerts are left out, because `dlpAlerts` covers them. |
+| `defenderIncidents` | `SecurityIncident.Read.All` | `/security/incidents` — open incident age and assignment, excluding redirected incidents. Critical for a high-severity incident that is unassigned for 4 hours after creation or open for 24 hours. |
 | `secureScoreBacklog` | `SecurityEvents.Read.All` | `/security/secureScores` and `/security/secureScoreControlProfiles` — point gaps on matching active controls. Snapshots older than 72 hours are withheld. |
 | `attackSimulation` | `AttackSimulation.Read.All` | `/security/attackSimulation/simulations` — latest successful exercise, 12-month review window. |
 | `identityHealth` | `SecurityIdentitiesHealth.Read.All` | `/security/identities/healthIssues` — open and suppressed Defender for Identity health issues. |
+
+### Microsoft Purview
+
+| Feature ID | Graph application permissions | Evidence and limits |
+|---|---|---|
+| `dlpAlerts` | `SecurityAlert.Read.All` | `/security/alerts_v2` filtered to DLP — open alert age and assignment by severity. Critical for a high-severity alert that is open for 24 hours. |
 
 ## Data handling
 

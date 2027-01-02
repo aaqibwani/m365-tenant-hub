@@ -1,24 +1,18 @@
 import type { ChartTone, InsightResult, Kpi, ServiceChart } from '@hub/shared';
 import type { Graph } from '../graph';
+import { compliancePopulation, deviceInventoryPath, type ManagedDevice } from '../collectors/devices';
 import { kpi, na, safe } from '../collectors/kit';
 import { INSIGHT_KPIS } from './evidence';
 import { deviceKey, readPoints, savePoints } from './history';
 
 const DAY = 86_400_000;
 const BUCKET = 15 * 60_000;
+const HOUR = 4 * BUCKET;
+const QUARTERS = DAY / BUCKET;
 const MIN_DEVICES = 30;
 const title = 'Intune compliance regression';
 const [label, blockedLabel] = INSIGHT_KPIS.I07;
 const rule = 'At least 10 percentage points down, with 30+ eligible devices in both snapshots.';
-
-interface Device {
-  id?: string;
-  operatingSystem?: string;
-  osVersion?: string;
-  complianceState?: string;
-  lastSyncDateTime?: string;
-  azureADDeviceId?: string;
-}
 
 interface Cohort {
   os: string;
@@ -31,10 +25,10 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const key = (os: string, version: string) => JSON.stringify([os, version]).toLowerCase();
 const rate = (c: Cohort) => (100 * c.compliant) / c.eligible;
 
-function aggregate(devices: Device[], tid: string, now: number) {
+/** Groups for the regression check: only devices that synced in the last 24 hours. */
+function aggregate(devices: ManagedDevice[], now: number) {
   const groups = new Map<string, Cohort>();
   const seen = new Set<string>();
-  const noncompliant = new Set<string>();
   let stale = 0, unknown = 0, ungrouped = 0, eligible = 0;
   for (const d of devices) {
     const id = text(d?.id).toLowerCase();
@@ -60,43 +54,58 @@ function aggregate(devices: Device[], tid: string, now: number) {
     c.eligible++;
     eligible++;
     if (state === 'compliant') c.compliant++;
-    else {
-      const aad = text(d.azureADDeviceId);
-      if (aad && aad !== '00000000-0000-0000-0000-000000000000') noncompliant.add(deviceKey(tid, aad));
-    }
   }
-  return { groups, noncompliant, stale, unknown, ungrouped, eligible };
+  return { groups, stale, unknown, ungrouped, eligible };
+}
+
+/** Every non-compliant device that Entra ID can identify, whenever it last synced, and how many it cannot. */
+function entraKeys(devices: ManagedDevice[], tid: string) {
+  const ids = devices.map((d) => text(d.azureADDeviceId)).filter((id) => id && id !== '00000000-0000-0000-0000-000000000000');
+  return { ids: new Set(ids.map((id) => deviceKey(tid, id))), unidentified: devices.length - ids.length };
 }
 
 /** `matched` is only set when the count can be trusted. */
-interface BlockContext { text: string; matched?: number; building?: true }
+interface BlockContext { text: string; matched?: number; statusText?: string }
 
-async function blockContext(tid: string, ids: Set<string>, now: number): Promise<BlockContext> {
+async function blockContext(tid: string, devices: ManagedDevice[], now: number): Promise<BlockContext> {
+  const { ids, unidentified } = entraKeys(devices, tid);
   if (!ids.size) return { text: 'Conditional Access device match unavailable: no Entra device IDs.' };
-  const end = Math.floor(now / BUCKET) * BUCKET;
-  const buckets = await safe(() => readPoints<string[]>(tid, 'blocks', end - DAY, end));
-  if (!buckets?.length || buckets[buckets.length - 1].at < end - 5 * BUCKET) {
-    return { text: 'Conditional Access device match unavailable.' };
+  // The last quarter that sign-in collection reads too. The current one is never complete.
+  const closed = Math.floor(now / BUCKET) * BUCKET - BUCKET;
+  const stored = await safe(() => readPoints<string[]>(tid, 'blocks', closed - DAY - HOUR, closed));
+  const last = stored?.at(-1);
+  // Sign-ins are collected separately, so the last day can end up to an hour earlier.
+  if (!stored || !last || last.at + BUCKET < closed - HOUR) {
+    return { text: 'Conditional Access device match unavailable: no recent sign-in events.' };
   }
+  const start = last.at + BUCKET - DAY;
+  // A quiet quarter gets a block only when sign-in collection reads it together with, or again
+  // after, a later event. One that was only polled while empty is not covered.
+  const buckets = stored.filter(({ at }) => at >= start);
+  const covered = new Set(buckets.map(({ at }) => at)).size;
   const matched = new Set<string>();
   for (const { data } of buckets) {
     for (const id of data) if (ids.has(id)) matched.add(id);
   }
-  const coverage = `${buckets.length}/96 quarters in the last 24h`;
-  if (!matched.size && buckets.length < 96) return { text: `No confirmed Conditional Access match; partial coverage (${coverage}).`, building: true };
+  const coverage = `${covered}/${QUARTERS} quarters in the 24h to ${new Date(last.at + BUCKET).toISOString()}`;
+  if (!matched.size && covered < QUARTERS) return { text: `No confirmed Conditional Access match; partial coverage (${coverage}).`, statusText: 'Building history' };
+  const without = unidentified ? ` ${unidentified} more noncompliant devices have no Entra device ID and could not be checked.` : '';
+  if (!matched.size && unidentified) {
+    return { text: `No Conditional Access match among ${ids.size} identifiable noncompliant devices (${coverage}).${without}`, statusText: 'Incomplete' };
+  }
   return {
-    text: `Observed Conditional Access failures matched ${matched.size}/${ids.size} identifiable noncompliant devices (${coverage}).`,
+    text: `Observed Conditional Access failures matched ${matched.size}/${ids.size} identifiable noncompliant devices (${coverage}).${without}`,
     matched: matched.size,
   };
 }
 
-function blockedKpi(context: BlockContext | undefined, eligible: number): Kpi {
+function blockedKpi(context: BlockContext | undefined, known: number): Kpi {
   if (!context) {
-    return eligible ? kpi(blockedLabel, 0, 'ok', 'None', 'No non-compliant devices synced in the last 24 hours.')
-      : na(blockedLabel, 'No devices with a known compliance state synced in the last 24 hours.');
+    return known ? kpi(blockedLabel, 0, 'ok', 'None', 'No managed devices are non-compliant.')
+      : na(blockedLabel, 'No managed devices have a known compliance state.');
   }
   if (context.matched === undefined) {
-    return kpi(blockedLabel, 'n/a', 'in', context.building ? 'Building history' : 'Unavailable', context.text);
+    return kpi(blockedLabel, 'n/a', 'in', context.statusText ?? 'Unavailable', context.text);
   }
   return kpi(blockedLabel, context.matched, context.matched ? 'wn' : 'ok', context.matched ? '24 hours' : 'None', context.text);
 }
@@ -117,9 +126,7 @@ async function auditContext(g: Graph, start: number, now: number) {
 }
 
 export async function compliance(g: Graph, tid: string, audit: boolean, now = Date.now()): Promise<InsightResult> {
-  const devices = await safe(() => g.list<Device>(
-    '/deviceManagement/managedDevices?$select=id,operatingSystem,osVersion,lastSyncDateTime,complianceState,azureADDeviceId',
-  ));
+  const devices = await safe(() => g.list<ManagedDevice>(deviceInventoryPath));
   if (!devices) {
     const action = 'Check Intune licensing, DeviceManagementManagedDevices.Read.All and collection errors.';
     return {
@@ -129,7 +136,8 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
     };
   }
 
-  const { groups, noncompliant, stale, unknown, ungrouped, eligible } = aggregate(devices, tid, now);
+  const { groups, stale, unknown, ungrouped, eligible } = aggregate(devices, now);
+  const { noncompliant, known } = compliancePopulation(devices);
   // Store even an empty cohort list: a missing cohort must break its comparison chain.
   const fullHistory = await safe(async () => {
     const points = await readPoints<Cohort[]>(tid, 'compliance', now - 14 * DAY, now);
@@ -166,8 +174,7 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
   const detail = ready && previous
     ? `OS/version groups down at least 10 pp since ${new Date(previous.at).toISOString()}: ${drops}.`
     : `No comparable snapshots. ${rule}`;
-  const hasFailures = cohorts.some(c => c.eligible > c.compliant);
-  const context = hasFailures ? await blockContext(tid, noncompliant, now) : undefined;
+  const context = noncompliant.length ? await blockContext(tid, noncompliant, now) : undefined;
   const changes = audit && drops && previous ? await auditContext(g, previous.at, now) : undefined;
 
   const charts: ServiceChart[] = [];
@@ -186,8 +193,8 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
         kind: 'timeseries',
         variant: 'line',
         compact: true,
-        title: 'Overall compliance rate trend',
-        subtitle: 'Daily percentage of eligible Intune devices reporting compliant',
+        title: 'Compliance rate of recently synced devices',
+        subtitle: 'Devices synced within 24 hours of each daily snapshot',
         unit: '%',
         series: [{ key: 'compliancePct', label: 'Compliance', tone: 'success' }],
         points: dayPoints.map(([day, v]) => ({
@@ -249,7 +256,7 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
       kind: 'bars',
       orientation: 'horizontal',
       title: 'Device compliance by OS & version',
-      subtitle: 'Percentage of recently synced devices compliant (marker shows prior snapshot)',
+      subtitle: 'Devices synced in the last 24 hours (marker shows prior snapshot)',
       unit: '%',
       items: osItems,
     });
@@ -260,7 +267,7 @@ export async function compliance(g: Graph, tid: string, audit: boolean, now = Da
       id: 'I07', title, state, status, asOf: new Date(now).toISOString(), coverage, action,
       confidence: ready ? 'medium' : 'unknown', detail, deviceContext: context?.text, auditContext: changes,
     },
-    kpis: [ready ? kpi(label, drops, status, drops ? 'Review' : 'No regression', rule) : na(label, detail), blockedKpi(context, eligible)],
+    kpis: [ready ? kpi(label, drops, status, drops ? 'Review' : 'No regression', rule) : na(label, detail), blockedKpi(context, known)],
     charts,
     tables: ready ? [{
       title: 'Fresh device compliance by OS version',

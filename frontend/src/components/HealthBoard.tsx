@@ -1,11 +1,12 @@
 import {
-  HEALTH_LISTS, isHealthListKey,
+  HEALTH_LISTS, isHealthListKey, isTeamsChange, messageNeedsAction,
   type DataTable, type DetailListItem, type HealthIssueItem, type HealthItems, type HealthListKey, type MessageCenterItem,
 } from '@hub/shared';
 import { useRef } from 'react';
 import { StatePanel, StatusChip } from '../components';
 import { DetailDrawer, listButton, useDrawerRoute } from './DetailDrawer';
 import { ItemTable, UnknownList } from './DetailPanel';
+import { ChangeList, ChangeOwnership } from './OperatorRecords';
 
 type SelectedItem =
   | { kind: 'issue'; item: HealthIssueItem }
@@ -66,20 +67,21 @@ const HEALTH_PARAMS = ['panel', 'issue', 'message'];
 const issueRow = (i: HealthIssueItem): DetailListItem => ({ ref: i.id, title: i.title, subtitle: i.service, cells: [formatDate(i.startDateTime)] });
 
 /** The items behind a health count, from the data already on the page. */
-function HealthList({ list, data, collectedAt, onIssue, onMessage }: {
-  list: HealthListKey; data: HealthItems; collectedAt: string; onIssue: (id: string) => void; onMessage: (id: string) => void;
+function HealthList({ list, data, collectedAt, calibration, onIssue, onMessage }: {
+  list: HealthListKey; data: HealthItems; collectedAt: string; calibration?: string; onIssue: (id: string) => void; onMessage: (id: string) => void;
 }) {
+  if (list === 'health-unassigned-changes') return <ChangeList collectedAt={collectedAt} calibration={calibration} onOpen={onMessage} />;
   if (list === 'health-changes') {
     const at = Date.parse(collectedAt);
     const due = data.messages
-      .filter((m) => m.actionRequiredByDateTime && Date.parse(m.actionRequiredByDateTime) > at)
+      .filter((m) => messageNeedsAction(m, at))
       .sort((a, b) => String(a.actionRequiredByDateTime).localeCompare(String(b.actionRequiredByDateTime)));
     return (
       <>
         <p className="caption detail-total">{due.length} total</p>
         <ItemTable
           columns={['Change', 'Action by']}
-          items={due.map((m) => ({ ref: m.id, title: m.title, subtitle: m.services.join(', '), cells: [formatDate(m.actionRequiredByDateTime)] }))}
+          items={due.map((m) => ({ ref: m.id, title: m.title, subtitle: m.services.join(', '), cells: [`${formatDate(m.actionRequiredByDateTime)}${Date.parse(m.actionRequiredByDateTime!) <= at ? ' · overdue' : ''}`] }))}
           onOpen={onMessage}
         />
       </>
@@ -123,10 +125,16 @@ export function HealthBoard({
   healthItems,
   tables,
   collectedAt,
+  calibration,
+  failed,
 }: {
   healthItems?: HealthItems;
   tables: DataTable[];
   collectedAt: string;
+  /** Says that the ownership count does not warn yet. */
+  calibration?: string;
+  /** The latest collection has no data. Only an item that was already open stays. */
+  failed: boolean;
 }) {
   const drawer = useDrawerRoute(HEALTH_PARAMS);
   const boardRef = useRef<HTMLElement>(null);
@@ -142,11 +150,18 @@ export function HealthBoard({
   else if (panel === null) lastItem.current = null;
   const issue = data.issues.find((item) => item.id === issueId);
   const message = data.messages.find((item) => item.id === messageId);
-  const selected: SelectedItem | null = issue ? { kind: 'issue', item: issue } : message ? { kind: 'message', item: message } : null;
+  const found: SelectedItem | null = issue ? { kind: 'issue', item: issue } : message ? { kind: 'message', item: message } : null;
+  // A new collection can drop the open item. It stays, because its form can hold unsaved input.
+  const kept = useRef<SelectedItem | null>(null);
+  if (found) kept.current = found;
+  const selected = found ?? (openId !== null && kept.current?.item.id === openId ? kept.current : null);
+  const ownershipFor = useRef<string | null>(null);
+  if (found?.kind === 'message' && isTeamsChange(found.item) && messageNeedsAction(found.item, Date.now())) ownershipFor.current = openId;
 
+  if (failed && !selected) return null;
   return (
     <section ref={boardRef} className="section-block" aria-label="Service health and message center">
-      <div className="health-split-grid">
+      {!failed && <div className="health-split-grid">
         <div className="card table-card">
           <div className="card-heading">
             <h2>Service health</h2>
@@ -189,12 +204,12 @@ export function HealthBoard({
         <div className="card table-card">
           <div className="card-heading">
             <h2>Message center</h2>
-            <span className="caption">{data.messages.length} recent</span>
+            <span className="caption">{data.messagesUnavailable ? 'n/a' : `${data.messages.length} recent`}</span>
           </div>
           {data.messages.length === 0 ? (
             <p className="empty-table-note">
               {healthItems
-                ? 'No message center posts returned. Verify ServiceMessage.Read.All permission and refresh.'
+                ? healthItems.messagesUnavailable ?? 'No message center posts.'
                 : 'Message center posts require the updated backend to be deployed, then refresh this page.'}
             </p>
           ) : (
@@ -210,9 +225,7 @@ export function HealthBoard({
                 </thead>
                 <tbody>
                   {data.messages.map((msg) => {
-                    const needsAction =
-                      !!msg.actionRequiredByDateTime &&
-                      Date.parse(msg.actionRequiredByDateTime) > Date.now();
+                    const needsAction = messageNeedsAction(msg, Date.parse(collectedAt));
                     return (
                       <tr key={msg.id} className={openId === msg.id ? 'row-selected' : undefined} onClick={() => drawer.open('message', msg.id)}>
                         <td className="health-title-cell">
@@ -238,7 +251,7 @@ export function HealthBoard({
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       {openId === null && panel !== null && !isHealthListKey(panel) && (
         <UnknownList onClose={drawer.close} returnFocus={() => null} />
@@ -257,12 +270,18 @@ export function HealthBoard({
           returnFocus={() => (panel !== null ? listButton(panel) : Array.from(boardRef.current?.querySelectorAll<HTMLElement>('[data-item]') ?? [])
             .find((el) => el.dataset.item === openId))}
         >
+          {!found && selected && (
+            <p className="detail-notice">
+              {failed ? 'The latest collection has no data, so this can be out of date.' : 'The latest collection does not include this item. It may have been resolved.'}
+            </p>
+          )}
           {openId === null && isHealthListKey(panel) ? (
             <div ref={listRef}>
               <HealthList
                 list={panel}
                 data={data}
                 collectedAt={collectedAt}
+                calibration={calibration}
                 onIssue={(id) => drawer.open('issue', id)}
                 onMessage={(id) => drawer.open('message', id)}
               />
@@ -363,6 +382,8 @@ export function HealthBoard({
                   </div>
                 )}
               </dl>
+
+              {ownershipFor.current === openId && <ChangeOwnership key={openId} id={selected.item.id} collectedAt={collectedAt} />}
 
               {selected.item.body ? (
                 <div className="detail-section">

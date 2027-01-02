@@ -964,20 +964,7 @@ input::placeholder { color: var(--muted); }
   min-height: 112px;
   overflow: visible;
   scroll-margin-top: 88px;
-  border-top: 3px solid transparent;
   transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
-}
-
-.kpi-card.tone-danger {
-  border-top-color: var(--red);
-}
-
-.kpi-card.tone-warning {
-  border-top-color: var(--amber);
-}
-
-.kpi-card.tone-success {
-  border-top-color: var(--green);
 }
 
 .kpi-heading {
@@ -1012,7 +999,7 @@ input::placeholder { color: var(--muted); }
 .kpi-open::after {
   content: "";
   position: absolute;
-  inset: -3px 0 0;
+  inset: -1px;
   border-radius: inherit;
 }
 
@@ -1410,6 +1397,8 @@ input::placeholder { color: var(--muted); }
   min-height: 100px;
   color: var(--green);
 }
+
+.all-clear--unproven { color: var(--muted); }
 
 .all-clear strong { color: var(--text); }
 
@@ -2258,18 +2247,6 @@ body:has(.main > .card:first-child):not(:has(.app)):not(:has(.auth-page)) .main 
   border-color: var(--border);
 }
 
-[data-color-mode="dark"] .card.kpi-card.tone-danger {
-  border-top-color: var(--red);
-}
-
-[data-color-mode="dark"] .card.kpi-card.tone-warning {
-  border-top-color: var(--warning-text);
-}
-
-[data-color-mode="dark"] .card.kpi-card.tone-success {
-  border-top-color: var(--green);
-}
-
 [data-color-mode="dark"] .insight-banner.tone-danger {
   background: rgba(248, 113, 113, 0.1);
   border-color: rgba(248, 113, 113, 0.3);
@@ -2720,6 +2697,47 @@ body:has(.main > .card:first-child):not(:has(.app)):not(:has(.auth-page)) .main 
   border-top: 1px solid var(--border);
 }
 
+/* Exchange tabs and configuration sections */
+.page-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.page-tabs button:hover { color: var(--text); }
+.page-tabs button[aria-selected="true"] { border-bottom-color: var(--blue); color: var(--text); }
+.page-tabs button:focus-visible { outline-offset: -3px; }
+@media (max-width: 480px) {
+  .page-tabs { gap: 0; }
+  .page-tabs button { padding: 0 8px; font-size: 13px; }
+}
+.page-tabs + .dashboard-page { min-width: 0; }
+.page-tabs + .dashboard-page:focus-visible,
+.table-scroll:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+
+.config-search { flex: none; width: 100%; max-width: 420px; margin-bottom: 0; }
+.config-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
+.card-heading:has(.config-meta) { flex-wrap: wrap; }
+.config-note { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.setup-steps ol { margin: 12px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+.setup-steps li + li { margin-top: 10px; }
+.setup-steps code { display: block; margin-top: 6px; overflow-wrap: anywhere; font-size: 12px; }
+
 /* Health 2-column split + right detail sidebar */
 .health-split-grid {
   display: grid;
@@ -2959,6 +2977,29 @@ h1:focus,
 .detail-list td:first-child { overflow-wrap: anywhere; }
 /* Dates, states and sizes; only the first column has long text. */
 .detail-list td:not(:first-child) { white-space: nowrap; }
+
+/* Names can be long, so this column wraps. */
+.record-list .detail-list td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+
+.record-form { margin-top: 18px; }
+.record-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.record-form legend { padding: 0 0 8px; font-weight: 600; color: var(--text); }
+.record-form label { min-width: 0; font-size: 13px; }
+.record-form input, .record-form select { display: block; width: 100%; margin-top: 4px; }
+.record-form .wide, .record-form fieldset > p { grid-column: 1 / -1; }
+.record-form fieldset > p { margin: 0; }
+.record-form .button { justify-self: start; }
+.record-form > p { margin: 10px 0 0; }
+.record-form > .button { margin-top: 10px; }
+.record-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; font-size: 20px; }
 
 .detail-pager {
   display: flex;
@@ -3351,6 +3392,23 @@ h1:focus,
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+}
+
+.hbar-series {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) minmax(28px, auto);
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hbar-series strong {
+  text-align: right;
+}
+
+.detail-filter {
+  margin: 0 0 12px;
 }
 
 .hbar-meta {

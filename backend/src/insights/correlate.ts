@@ -29,17 +29,5 @@ export function correlateInsights(snapshots: ServiceSnapshot[]): CorrelatedInsig
     });
   }
 
-  const staleDlp = kpiValue(map.get('purview'), 'DLP alerts open over 3 days');
-  if (staleDlp !== undefined && staleDlp > 5) {
-    out.push({
-      id: 'purview-dlp-backlog',
-      severity: 'wn',
-      title: 'DLP alert backlog',
-      detail: `${staleDlp} DLP alerts open more than 3 days—users may be blocked repeatedly until triaged.`,
-      services: ['purview'],
-      path: '/purview',
-    });
-  }
-
   return out;
 }

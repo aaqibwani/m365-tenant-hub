@@ -1,12 +1,14 @@
-import type { ChartTone, ServiceChart, Status } from '@hub/shared';
+import type { ChartTone, InsightResult, ServiceChart, Status } from '@hub/shared';
 import type { StoredList } from '../details';
 import { isConcealed, opens, portalLink } from '../details/core';
-import { capacityList, siteList, usageList } from '../details/storage';
+import { capacityList, ownerlessSites, siteList, usageList } from '../details/storage';
 import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
 import { mailboxCount, normalizeUrl, REPORT_MAX_AGE_DAYS, sharePointOverview, siteInventory, type LiveSite } from './inventory';
-import { daysSince, kpi, level, na, pct, safe, size, type Collector } from './kit';
+import { attempt, daysSince, kpi, level, na, pct, safe, size, type Collector } from './kit';
+import { storagePool } from './storagePool';
+import { dormancy, noWorkspaces, ownership as ownershipCard, SITE_REPORT, type Workspace } from './workspaces';
 
 interface Row {
   owner: string;
@@ -54,13 +56,17 @@ const usage =
     // The site report often leaves the URL blank, so rows are matched to the live inventory.
     const findSite = siteFinder(liveSites ?? []);
     const id = service === 'exchange' ? 'I14' : 'I06';
+    let judged = new Set<string>(); // Mailboxes that the limit forecast could judge.
     const findings = service ? await measure(tid, id, async () => source?.length
-      ? capacity(tid, service, source, Date.now(), (rows) => lists.push(service === 'exchange'
-        ? capacityList('mailbox-capacity', rows.map((r) => ({ ...r, live: r.id })))
-        : capacityList('site-growth', rows.map((r) => {
-          const site = findSite(r.id, r.label);
-          return { ...r, label: portalLink(r.label) ?? site?.url ?? r.label, live: site?.id };
-        }))))
+      ? capacity(tid, service, source, Date.now(), (rows, { tags, evaluated }) => {
+        judged = evaluated;
+        if (tags.length) lists.push(service === 'exchange'
+          ? capacityList('mailbox-capacity', rows.map((r) => ({ ...r, live: r.id })), tags)
+          : capacityList('site-growth', rows.map(({ tags: _, ...r }) => {
+            const site = findSite(r.id, r.label);
+            return { ...r, label: portalLink(r.label) ?? site?.url ?? r.label, live: site?.id };
+          })));
+      })
       : unavailable(id, 'Verify Reports.Read.All and the report refresh.')) : [];
     if (!source?.length || findings[0]?.evidence.state === 'delayed' || (!findings.length && isStaleReport(source))) {
       return { findings, kpis: [...inventory, na(`${noun} usage`, 'No current report rows. Verify Reports.Read.All and report availability.')], tables: [], lists };
@@ -94,6 +100,8 @@ const usage =
       [...(measured.length ? ['near'] : []), ...(service === 'sharepoint' ? [] : ['idle'])],
     ));
 
+    // The limit card judges mailboxes by time left. This list warns only about those it could not judge.
+    const owned = service === 'exchange' && near.length > 0 && near.every((r) => judged.has(r.owner.trim().toLowerCase()));
     const charts: ServiceChart[] = [];
     if (service === 'exchange' && measured.length > 0) {
       let b50 = 0, b75 = 0, b90 = 0, b99 = 0, b100 = 0;
@@ -154,11 +162,11 @@ const usage =
         charts.push({
           id: 'onedrive-storage-activity',
           kind: 'progress',
-          title: 'Active vs. reclaimable storage',
-          subtitle: `Storage held by active accounts vs. inactive (${idleDays}+ days) accounts`,
+          title: 'Storage held by active and inactive accounts',
+          subtitle: `Inactive means no activity for more than ${idleDays} days`,
           items: [
             {
-              label: 'Active accounts storage',
+              label: 'Held by active accounts',
               value: activeBytes,
               max: totalBytes,
               valueText: `${size(activeBytes)} (${pct(activeBytes, totalBytes)}%)`,
@@ -166,7 +174,7 @@ const usage =
               detail: `${rows.length - idle.length} accounts`,
             },
             {
-              label: `Inactive (${idleDays}d+) reclaimable`,
+              label: 'Held by inactive accounts',
               value: idleBytes,
               max: totalBytes,
               valueText: `${size(idleBytes)} (${pct(idleBytes, totalBytes)}%)`,
@@ -184,12 +192,12 @@ const usage =
       kpis: [
         ...inventory,
         !measured.length ? na(label, 'No usable storage measurements and positive limits.')
-          : opens(kpi(label, near.length, level(near.length), `${near.filter((r) => r.used >= r.quota).length} at limit`,
+          : opens(kpi(label, near.length, owned ? 'in' : level(near.length), `${near.filter((r) => r.used >= r.quota).length} at limit`,
             `Measured ${measured.length}/${rows.length}. ` + (service === 'sharepoint'
               ? 'Enforcement and tenant headroom are unknown.' : 'A full quota blocks new content or mail')),
           service === 'exchange' ? 'mailboxes-near-quota' : service === 'sharepoint' ? 'sites-near-allocation' : 'drives-near-quota'),
         ...(service === 'sharepoint' ? [] : [
-          opens(kpi(`Inactive ${lower}, ${idleDays} days`, idle.length, 'in', 'Reclaim', `${size(total(idle))} held`),
+          opens(kpi(`Inactive ${lower}, ${idleDays} days`, idle.length, 'in', 'Info', `${size(total(idle))} held by ${service === 'exchange' ? 'inactive mailboxes' : 'inactive accounts'}`),
             service === 'exchange' ? 'mailboxes-inactive' : 'drives-inactive'),
         ]),
         kpi('Total storage used', size(total(rows)), 'in', 'Info', `Across ${rows.length} ${lower}`),
@@ -227,25 +235,67 @@ export const exchange: Collector = async (g, tid) => {
   return { ...out, kpis: [total, ...out.kpis] };
 };
 
+// The sharing check in Configuration checks owns the warning. This card shows the setting only.
 const SHARING: Record<string, [string, Status, string]> = {
-  externalUserAndGuestSharing: ['Anyone', 'wn', 'Anyone links are allowed tenant-wide'],
+  externalUserAndGuestSharing: ['Anyone', 'in', 'Anyone links are allowed tenant-wide'],
   externalUserSharingOnly: ['New guests', 'in', 'New and existing guests, no Anyone links'],
-  existingExternalUserSharingOnly: ['Existing guests', 'ok', 'Only guests already in the directory'],
-  disabled: ['Org only', 'ok', 'External sharing is off'],
+  existingExternalUserSharingOnly: ['Existing guests', 'in', 'Only guests already in the directory'],
+  disabled: ['Org only', 'in', 'External sharing is off'],
 };
 
-export const sharepoint: Collector = async (g, tid) => {
+/** Once the ownership card warns about every one of these sites, this card only informs. */
+function ownedElsewhere(result: InsightResult, covered: boolean): InsightResult {
+  if (!covered || result.evidence.status !== 'wn') return result;
+  return {
+    ...result, evidence: { ...result.evidence, status: 'in' },
+    kpis: result.kpis.map((k) => (k.status === 'wn' ? { ...k, status: 'in', statusText: 'Info' } : k)),
+  };
+}
+
+export const sharepoint: Collector = async (graph, tid) => {
+  // The usage cards, the storage runway and the dormancy card need the same large report, so it is downloaded once.
+  let siteReport: Promise<any[]> | undefined;
+  const g = { ...graph, report: (path: string) => (path === SITE_REPORT ? (siteReport ??= graph.report(path)) : graph.report(path)) };
   const out = await sites(g, tid);
+  const lists: StoredList[] = [...(out.lists ?? [])];
+  let missing: string[] = [];
+  let mapped: { spaces: Workspace[]; unread: string[] } | undefined;
+  const workspaceCards = async () => {
+    if (!mapped) {
+      return { kpis: noWorkspaces('Needs Group.Read.All, User.Read.All and Sites.Read.All', ownership[0]?.evidence.state === 'incomplete'), lists: [], covered: false };
+    }
+    const { spaces, unread } = mapped;
+    const now = Date.now();
+    const [owners, dormant] = await Promise.all([
+      ownershipCard(tid, 'sites', spaces, unread, now),
+      dormancy(g, tid, 'sites', spaces, unread, () => attempt(() => g.report(SITE_REPORT)), now),
+    ]);
+    const confirmed = new Set(spaces.filter((s) => owners.none.has(s.id)).map((s) => s.site?.id));
+    return {
+      kpis: [owners.card, dormant.card], lists: [owners.list, dormant.list].filter((l) => l !== undefined),
+      covered: missing.every((id) => confirmed.has(id)),
+    };
+  };
   const [settings, ownership] = await Promise.all([
     safe(() => g.get<any>('/admin/sharepoint/settings')),
-    measure(tid, 'I26', () => siteOwners(g)),
+    measure(tid, 'I26', () => siteOwners(g, (found) => {
+      missing = found.map((s) => s.id);
+      lists.push(ownerlessSites(found));
+    }, (spaces, unread) => { mapped = { spaces, unread }; })),
   ]);
+  const [workspaces, pool] = await Promise.all([
+    workspaceCards(), attempt(() => g.report(SITE_REPORT)).then((report) => storagePool(tid, report, Date.now())),
+  ]);
+  lists.push(...workspaces.lists);
   const sharing = SHARING[String(settings?.sharingCapability)];
   return {
     ...out,
-    findings: [...(out.findings ?? []), ...ownership],
+    lists,
+    storagePool: pool,
+    findings: [...(out.findings ?? []), ...ownership.map((r) => ownedElsewhere(r, workspaces.covered))],
     kpis: [
       ...out.kpis,
+      ...workspaces.kpis,
       sharing
         ? kpi('Tenant external sharing', sharing[0], sharing[1], 'Tenant setting', sharing[2])
         : na('Tenant external sharing', 'Needs SharePointTenantSettings.Read.All'),

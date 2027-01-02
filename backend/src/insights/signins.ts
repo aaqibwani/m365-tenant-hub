@@ -1,4 +1,5 @@
-import type { InsightResult, ServiceChart } from '@hub/shared';
+import type { InsightResult, Kpi, ServiceChart } from '@hub/shared';
+import { kpi, safe } from '../collectors/kit';
 import type { Graph } from '../graph';
 import { INSIGHT_KPIS } from './evidence';
 import { deviceKey, readPoints, savePoints } from './history';
@@ -31,6 +32,7 @@ interface SignIn {
 
 type App = { appId: string; attempts: number; usersByError: Record<string, number> };
 type Point = { at: number; data: App[] };
+type Coverage = { enough: number; seen: number };
 type Counter = { attempts: number; failures: Map<number, Set<string>> };
 
 function validId(value: unknown): value is string {
@@ -38,7 +40,7 @@ function validId(value: unknown): value is string {
 }
 
 function aggregate(rows: SignIn[], tid: string, start: number, end: number) {
-  const buckets = Array.from({ length: 4 }, (_, i) => ({
+  const buckets = Array.from({ length: (end - start) / WINDOW }, (_, i) => ({
     at: start + i * WINDOW, apps: new Map<string, Counter>(), devices: new Set<string>(),
     missingUsers: new Set<string>(), events: 0,
   }));
@@ -97,7 +99,7 @@ function aggregate(rows: SignIn[], tid: string, start: number, end: number) {
       })),
   }));
   return {
-    points, blocks: buckets.map(({ at, devices }) => ({ at, data: [...devices].sort() })),
+    points, seenApps: new Set(buckets.flatMap((b) => [...b.apps.keys()])).size, blocks: buckets.map(({ at, devices }) => ({ at, data: [...devices].sort() })),
     policiesKnown, missing: buckets.reduce((n, b) => n + b.missingUsers.size, 0),
     latest: buckets.filter(b => b.events > 0).at(-1)?.at,
   };
@@ -131,6 +133,7 @@ function compare(points: Point[], history: Point[]) {
   const hours = new Set(points.map(p => floor(p.at, HOUR)));
   const bases = new Map([...hours].map(hour => [hour, baseline(history, hour)]));
   const clusters = new Map<string, string[]>();
+  const apps = new Set<string>();
   let eligible = 0;
   let compared = 0;
   let days = 0;
@@ -142,6 +145,7 @@ function compare(points: Point[], history: Point[]) {
       const b = next.get(a.appId);
       if (!b) continue;
       eligible++;
+      apps.add(a.appId);
       const left = bases.get(floor(first.at, HOUR))!.get(a.appId);
       const right = bases.get(floor(second.at, HOUR))!.get(a.appId);
       days = Math.max(days, Math.min(left?.days.size ?? 0, right?.days.size ?? 0));
@@ -163,16 +167,22 @@ function compare(points: Point[], history: Point[]) {
       }
     }
   }
-  return { eligible, compared, days, rows: [...clusters.values()] };
+  return { eligible, compared, days, apps: apps.size, rows: [...clusters.values()] };
+}
+
+/** How much of the tenant the detector can see. Without this, "0 clusters" looks like full coverage. */
+function coverageKpi({ enough, seen }: Coverage): Kpi {
+  return kpi(INSIGHT_KPIS.I02[1], `${enough} of ${seen}`, 'in', 'Coverage',
+    `Apps with at least ${MIN_ATTEMPTS} interactive attempts in two consecutive 15-minute windows of the last measured hour. Failures in other apps are not evaluated.`);
 }
 
 function pending(
   state: Exclude<InsightResult['evidence']['state'], 'ready'>, detail: string, action: string,
-  coverage = 'No complete comparison', asOf?: string,
+  coverage = 'No complete comparison', asOf?: string, apps?: Coverage,
 ): InsightResult {
   return {
     evidence: { id: 'I02', title, state, detail, action, coverage, asOf, confidence: 'unknown', status: 'in' },
-    kpis: [], tables: [],
+    kpis: apps ? [coverageKpi(apps)] : [], tables: [],
   };
 }
 
@@ -224,15 +234,45 @@ function buildSignInTrendChart(points: Point[], history: Point[], end: number): 
   }];
 }
 
+const readSignIns = (g: Graph, start: number, end: number) => {
+  const filter = `createdDateTime ge ${iso(start)} and createdDateTime le ${iso(end)}`;
+  return g.list<SignIn>(`/auditLogs/signIns?$filter=${encodeURIComponent(filter)}&$top=1000`);
+};
+
+/**
+ * Reads quiet quarters again when they have left the regular one-hour window. They were empty
+ * when polled, but their events can arrive hours later. Call this only after a later event was
+ * seen, and before the blocks of this poll are saved. Returns false if the read failed. The
+ * quarters then stay unmeasured and the next poll retries.
+ */
+async function rereadQuiet(g: Graph, tid: string, start: number, end: number): Promise<boolean> {
+  const since = end - DAY - HOUR;
+  const [polled, measured] = await Promise.all([
+    readPoints<unknown>(tid, 'polls', since, start + WINDOW), readPoints<unknown>(tid, 'blocks', since, start + WINDOW),
+  ]);
+  const done = new Set(measured.map(({ at }) => at));
+  const quiet = polled.map(({ at }) => at).filter((at) => !done.has(at));
+  if (!quiet.length) return true;
+  // The quarter before the gap may have been cut short by the same delay, so it is included.
+  const from = Math.min(...quiet) - WINDOW;
+  // The regular window already has `start` itself, but not the quarter before it.
+  const to = Math.min(Math.max(...quiet) + WINDOW, start);
+  const rows = await safe(() => readSignIns(g, from, to));
+  const batch = Array.isArray(rows) && aggregate(rows, tid, from, to);
+  if (!batch) return false;
+  await savePoints(tid, 'signins', batch.points);
+  await savePoints(tid, 'blocks', batch.blocks);
+  return true;
+}
+
 export async function signInClusters(g: Graph, tid: string, now = Date.now()): Promise<InsightResult> {
   // Hold back one full quarter for ingestion. Rebuild the last hour on every
   // 30-minute poll so a run straddling polls is checked and late rows replace, not add.
   const end = floor(now, WINDOW) - WINDOW;
   const start = end - HOUR;
-  const filter = `createdDateTime ge ${iso(start)} and createdDateTime le ${iso(end)}`;
   let rows: SignIn[];
   try {
-    rows = await g.list<SignIn>(`/auditLogs/signIns?$filter=${encodeURIComponent(filter)}&$top=1000`);
+    rows = await readSignIns(g, start, end);
   } catch (error) {
     if (error instanceof Error && /Graph (401|403)/.test(error.message)) {
       return pending('unavailable', 'Cannot read interactive sign-ins.', 'Check AuditLog.Read.All and Entra ID P1 or P2.');
@@ -241,11 +281,15 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
   }
   const batch = Array.isArray(rows) && aggregate(rows, tid, start, end);
   if (!batch) return pending('incomplete', 'Sign-in data was invalid or inconsistent.', 'Check the sign-in logs and retry.');
-  const { points, blocks, policiesKnown, missing, latest } = batch;
+  const { points, blocks, policiesKnown, missing, latest, seenApps } = batch;
   const policies = `CA policy details ${policiesKnown ? 'available' : 'unknown'}`;
   try {
+    // A quiet quarter at the end can also be late ingestion, so it is kept apart from the measured
+    // ones. It counts as covered only when it is read again after a later event.
+    const reread = latest === undefined || latest < start || await rereadQuiet(g, tid, start, end);
+    await savePoints(tid, 'polls', blocks.filter(p => latest === undefined || p.at > latest).map(({ at }) => ({ at, data: [] })));
     if (latest !== undefined) {
-      await savePoints(tid, 'blocks', blocks.filter(p => p.at <= latest));
+      await savePoints(tid, 'blocks', blocks.filter(p => p.at <= latest && (reread || p.at > start)));
       await savePoints(tid, 'signins', points.filter(p => p.at <= latest));
     }
     if (latest === undefined || latest < end - WINDOW) {
@@ -254,20 +298,21 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
     }
     const hasVolume = points.some((p, i) => i > 0 && p.data.length && points[i - 1].data.length);
     const history = hasVolume ? await readPoints<App[]>(tid, 'signins', floor(start, HOUR) - DAYS * DAY, start) : [];
-    const { rows: matches, eligible, compared, days } = compare(points, history);
+    const { rows: matches, eligible, compared, days, apps } = compare(points, history);
+    const seen = { enough: apps, seen: seenApps };
     const coverage = `${compared}/${eligible} eligible app-window pairs compared; ${missing} app windows missing user IDs; ${policies}.`;
     const asOf = iso(end);
     if (!eligible) {
       return pending('incomplete', 'No app had two consecutive complete windows with at least 100 attempts each.',
-        'Wait for sufficient interactive sign-ins.', coverage, asOf);
+        'Wait for sufficient interactive sign-ins.', coverage, asOf, seen);
     }
     if (!compared || (!matches.length && compared < eligible)) {
       return pending('warming', `Building a 28-day same-hour baseline (best pair: ${days}/28 days).`,
-        'Keep collecting comparable UTC windows.', coverage, asOf);
+        'Keep collecting comparable UTC windows.', coverage, asOf, seen);
     }
     if (!matches.length && missing) {
       return pending('incomplete', 'Unidentified failures prevent a complete comparison.',
-        'Check user ID availability in Entra sign-in logs.', coverage, asOf);
+        'Check user ID availability in Entra sign-in logs.', coverage, asOf, seen);
     }
     const charts = buildSignInTrendChart(points, history, end);
     const status = matches.length ? 'wn' : 'ok';
@@ -277,7 +322,10 @@ export async function signInClusters(g: Graph, tid: string, now = Date.now()): P
         id: 'I02', title, state: 'ready', status, asOf, coverage, confidence: 'medium', detail,
         action: matches.length ? 'Review these apps and error codes in Entra sign-in logs.' : 'Continue monitoring interactive sign-ins.',
       },
-      kpis: [{ label: INSIGHT_KPIS.I02[0], value: String(matches.length), status, statusText: matches.length ? 'Review' : 'None detected', hint: detail }],
+      kpis: [
+        { label: INSIGHT_KPIS.I02[0], value: String(matches.length), status, statusText: matches.length ? 'Review' : 'None detected', hint: detail },
+        coverageKpi(seen),
+      ],
       charts,
       tables: matches.length ? [{
         title: 'Sustained failures by application and error',

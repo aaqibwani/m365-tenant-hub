@@ -1,16 +1,55 @@
 // Runs every collector against a real tenant and reports each Graph call, including calls the
 // collectors swallow, so endpoint and field-name mistakes show up before users see them.
 //   npm run probe -w backend -- <tenant-id>
+// With --exchange it runs only the six Exchange configuration reads, and prints status, row count
+// and field names.
+//   npm run probe -w backend -- <tenant-id> --exchange
+// The Phase 3C source probes each have their own flag; see docs/source-probes.md.
 import type { ServiceKey } from '@hub/shared';
 import { collectors } from '../src/collectors';
+import { EXCHANGE_CMDLETS, exchangeFor, type ExchangeTrace } from '../src/exchange/client';
 import { graphFor, type Trace } from '../src/graph';
 import { collectPosture, collectionGraph } from '../src/posture/run';
+import { SOURCE_PROBE_USAGE, sourceProbeFor } from './phase3cProbes';
 import { z } from 'zod';
 
-const tid = process.argv[2];
-if (!tid || !z.string().uuid().safeParse(tid).success) {
-  console.error('Usage: npm run probe -w backend -- <tenant-id>');
+const [tid, mode, ...extra] = process.argv.slice(2);
+const sourceProbe = mode === undefined ? undefined : sourceProbeFor([mode, ...extra]);
+const baseline = (mode === undefined || mode === '--exchange') && extra.length === 0;
+if (!tid || !z.string().uuid().safeParse(tid).success || (!baseline && !sourceProbe)) {
+  console.error(`Usage: npm run probe -w backend -- <tenant-id> [--exchange]\nOr one source probe:\n${SOURCE_PROBE_USAGE.map((f) => `  ${f}`).join('\n')}`);
   process.exit(2);
+}
+
+if (sourceProbe) process.exit(await sourceProbe(tid) === 'fail' ? 1 : 0);
+
+async function probeExchange(tenantId: string): Promise<number> {
+  const trace: ExchangeTrace[] = [];
+  const exchange = exchangeFor(tenantId, (t) => trace.push(t));
+  console.log('\nexchange configuration');
+  try {
+    if (!await exchange.hasAppRole()) {
+      console.log('  FAIL Not configured: the token has no Exchange.ManageAsApp role. No Exchange calls were made.');
+      return 1;
+    }
+  } catch (e) {
+    console.log(`  FAIL ${(e as Error).message}`);
+    return 1;
+  }
+  // One failed command must not hide the others; the trace records each result.
+  for (const cmdlet of EXCHANGE_CMDLETS) await exchange.run(cmdlet).catch(() => {});
+  for (const t of trace) {
+    console.log(`  ${t.error ? 'FAIL' : 'ok  '} ${t.cmdlet}  HTTP ${t.status ?? 'none'}${t.count !== undefined ? `  (${t.count})` : ''}${t.error ? `  ${t.error}` : ''}`);
+    // Names come from the response, so control characters are replaced before printing.
+    if (t.keys?.length) console.log(`       fields: ${t.keys.map((k) => k.replace(/[^\w@.#-]/g, '?')).join(', ')}`);
+  }
+  return trace.filter((t) => t.error).length;
+}
+
+if (mode === '--exchange') {
+  const failed = await probeExchange(tid);
+  console.log(failed ? `\n${failed} problem(s).` : '\nAll Exchange calls succeeded.');
+  process.exit(failed ? 1 : 0);
 }
 
 // Fields the collectors read from each usage report.

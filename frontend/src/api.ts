@@ -2,7 +2,7 @@ import { InteractionRequiredAuthError } from '@azure/msal-browser';
 import { apiScopes, msal } from './msal';
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
   }
 }
@@ -46,11 +46,11 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     );
   }
   if (!res.ok) {
-    const payload = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    const payload = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
     const message = typeof payload?.error === 'string' && payload.error.trim()
       ? payload.error
       : res.statusText || `Request failed (${res.status})`;
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, typeof payload?.code === 'string' ? payload.code : undefined);
   }
   return res.json() as Promise<T>;
 }

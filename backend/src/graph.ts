@@ -12,7 +12,7 @@ export interface Trace {
 // One app-only credential per customer tenant; the app registration is shared, the authority is not.
 const MAX_CREDENTIAL_CACHE = 500;
 const credentials = new Map<string, TokenCredential>();
-const credential = (rawTid: string) => {
+export const credential = (rawTid: string) => {
   const tid = rawTid.toLowerCase();
   let c = credentials.get(tid);
   if (!c) {
@@ -131,7 +131,7 @@ function graphUrl(path: string) {
   return url.href;
 }
 
-function parseRetryAfterSeconds(header: string | null, attempt: number): number {
+export function parseRetryAfterSeconds(header: string | null, attempt: number): number {
   const raw = header?.trim();
   if (!raw) return 2 ** attempt;
   if (/^\d+(?:\.\d+)?$/.test(raw)) return Number(raw);
@@ -198,7 +198,12 @@ export function graphFor(tid: string, trace?: (t: Trace) => void) {
     let res = await fetch(url, {
       method: hasBody ? 'POST' : 'GET',
       redirect: report ? 'manual' : 'error',
-      headers: { Authorization: `Bearer ${tokenResult.token}`, ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      headers: {
+        Authorization: `Bearer ${tokenResult.token}`,
+        // Without this, Graph returns the awaitingAction incident state as unknownFutureValue.
+        ...(url.startsWith(`${root}security/incidents`) ? { Prefer: 'include-unknown-enum-members' } : {}),
+        ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...headers,
+      },
       body: hasBody ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });

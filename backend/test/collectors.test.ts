@@ -19,6 +19,7 @@ function fakeGraph(routes: Record<string, unknown>): Graph {
     get: async (p: string) => answer(p),
     list: async (p: string) => answer(p) as unknown[],
     report: async (p: string) => answer(p) as unknown[],
+    sample: async (p: string) => ({ rows: answer(p) as unknown[], truncated: false }),
     count: async (p: string) => answer(p) as number,
     hunt: async (q: string) => answer(q) as unknown[],
     batch: async (paths: string[]) => paths.map(answer),
@@ -95,10 +96,10 @@ describe('tenant collectors', () => {
   it('does not count unrelated Graph security alerts as Defender for Office 365 findings', async () => {
     const g = fakeGraph({
       '/security/incidents': [],
-      '/security/alerts_v2': { value: [
+      '/security/alerts_v2': (p: string) => [
         { title: 'Mail', severity: 'high', serviceSource: 'microsoftDefenderForOffice365' },
         { title: 'Cloud', severity: 'high', serviceSource: 'microsoftDefenderForCloud' },
-      ] },
+      ].filter((a) => p.includes(`serviceSource eq '${a.serviceSource}'`)),
     });
     const out = await defender(g, 't');
     expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
@@ -107,25 +108,26 @@ describe('tenant collectors', () => {
 
   it('counts SKUs that are nearly out of seats and ignores unlimited plans', async () => {
     const sku = (name: string, enabled: number, used: number) => ({ skuPartNumber: name, prepaidUnits: { enabled }, consumedUnits: used });
-    const g = fakeGraph({ '/subscribedSkus': [sku('E5', 100, 98), sku('E3', 100, 90), sku('FREE', 10_000_000, 5), sku('F3', 100, 50)] });
+    const g = fakeGraph({ '/subscribedSkus': [sku('E5', 100, 98), sku('E3', 100, 90), sku('FREE', 10_000_000, 5), sku('F3', 100, 50), sku('F1', 100, 101)] });
     const out = await licensing(g, 't');
     expect(kpiOf(out, 'SKUs nearly out of seats').value).toBe('1');
-    expect(kpiOf(out, 'Unassigned seats').value).toBe('62');
+    expect(kpiOf(out, 'Over-assigned SKUs').value).toBe('1');
+    expect(kpiOf(out, 'Unassigned seats')).toBeUndefined();
     expect(out.charts).toBeUndefined();
-    expect(out.tables[0].rows).toHaveLength(3);
-    expect(out.tables[0].rowStatuses).toEqual(['cr', undefined, undefined]);
+    expect(out.tables[0].rows).toHaveLength(4);
+    expect(out.tables[0].rowStatuses).toEqual(['wn', undefined, undefined, 'cr']);
   });
 
   it('blanks one KPI when a permission is missing instead of failing the page', async () => {
     const g = fakeGraph({
       riskyUsers: new Error('Graph 403 for /identityProtection/riskyUsers'),
-      userRegistrationDetails: [{ isAdmin: true }, { isAdmin: false }],
+      userRegistrationDetails: [true, false].map((isAdmin) => ({ isAdmin, isMfaRegistered: false, isMfaCapable: false })),
       '/applications': [{ displayName: 'Payroll Sync', passwordCredentials: [{ endDateTime: new Date(Date.now() + 5 * DAY).toISOString() }], keyCredentials: [] }],
     });
     const out = await entra(g, 't');
     expect(kpiOf(out, 'High-risk users').value).toBe('n/a');
     expect(out.kpis.find((k) => k.label === 'Users without MFA')).toMatchObject({ value: '2', statusText: '1 admins', listKey: 'users-without-mfa' });
-    expect(out.lists?.map((l) => [l.source, l.totals])).toEqual([['users-without-mfa', { all: 2 }], ['credentials', { all: 1 }]]);
+    expect(out.lists?.map((l) => [l.source, l.totals])).toEqual([['users-without-mfa', { all: 2, admins: 1 }], ['credentials', { expired: 0, expiring: 1 }], ['expiring-apps', { all: 1 }]]);
     expect(out.lists?.[0].items.map((i) => i.cells)).toEqual([['Yes'], ['No']]);
     expect(kpiOf(out, 'App credentials expiring in 30 days').value).toBe('1');
   });
@@ -175,7 +177,7 @@ describe('sharepoint tenant settings', () => {
       getSharePointSiteUsageDetail: [site('x', ''), site('y', 'o@c.com')],
     });
     const out = await sharepoint(g, 't');
-    expect(out.kpis.some((k) => k.label.includes('owner'))).toBe(false);
+    expect(out.kpis.filter((k) => k.label.includes('owner')).map((k) => k.value)).toEqual(['n/a']);
     expect(kpiOf(out, 'Tenant external sharing').value).toBe('Anyone');
     expect(out.kpis.some(k => k.label.startsWith('Tenant storage'))).toBe(false);
   });

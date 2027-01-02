@@ -1,4 +1,4 @@
-import { DETAIL_SOURCES, pageDetailItems, type DetailListPage, type EntityDetail } from '@hub/shared';
+import { DETAIL_SOURCES, pageDetailItems, platformCounts, type DetailListPage, type EntityDetail } from '@hub/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { cfg } from './config';
 import { liveFor } from './details';
@@ -47,10 +47,12 @@ export async function detailRoutes(app: FastifyInstance) {
     const list = listFor(req, reply);
     if (!list) return reply;
     const parsed = listInput.safeParse(req.body ?? {});
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid page or search.' });
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid page, search or platform.' });
 
     const { tid } = req.user;
     const { key, source, tag, kind } = list;
+    const { platform, ...query } = parsed.data;
+    if (platform !== undefined && source !== 'devices') return reply.code(400).send({ error: 'This list has no platform filter.' });
     const secret = cfg.DETAIL_REF_SECRET;
     const stored = secret ? await loadList(tid, source) : undefined;
     // A missing total means that the KPI was n/a in the collection that saved this source.
@@ -65,7 +67,7 @@ export async function detailRoutes(app: FastifyInstance) {
     const items = stored.items.filter((item) => item.tags.includes(tag));
     const notes = stored.notes.filter((note) => !note.tag || note.tag === tag).map((note) => note.text);
     const stale = Date.now() - Date.parse(stored.collectedAt) > 2 * cfg.COLLECT_MINUTES * 60_000;
-    const page = pageDetailItems(items, parsed.data);
+    const page = pageDetailItems(platform === undefined ? items : items.filter((item) => item.cells[0] === platform), query);
     return {
       ...page,
       key,
@@ -75,6 +77,7 @@ export async function detailRoutes(app: FastifyInstance) {
       total,
       truncated: total > items.length,
       ...(notes.length ? { notes } : {}),
+      ...(source === 'devices' ? { platforms: platformCounts(items) } : {}),
       items: page.items.map(({ id, title, subtitle, cells }) => ({
         ref: itemRef(secret, tid, kind, id), title, ...(subtitle ? { subtitle } : {}), cells,
       })),

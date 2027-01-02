@@ -15,12 +15,14 @@ describe('I26 mapped group owners', () => {
       { ...group(4), onPremisesSyncEnabled: true }, { ...group(5), groupTypes: [] }]).mockResolvedValueOnce([user]);
     const batch = vi.fn().mockResolvedValueOnce([root(1), root(2), { status: 404 }])
       .mockResolvedValueOnce([nobody, { status: 200, body: { value: [], '@odata.nextLink': 'next' } }]);
-    const result = await siteOwners({ list, batch } as unknown as Graph);
+    const onList = vi.fn();
+    const result = await siteOwners({ list, batch } as unknown as Graph, onList);
     expect(batch.mock.calls[0][0]).toHaveLength(3);
     expect(batch.mock.calls[1][0]).toHaveLength(2);
-    expect(list).toHaveBeenLastCalledWith(`/groups/${group(2).id}/owners?$select=id`);
+    expect(list).toHaveBeenLastCalledWith(`/groups/${group(2).id}/owners?$select=id,accountEnabled,userType`);
     expect(result.evidence.coverage).toContain('2 of 3');
-    expect(result.tables[0].rows).toEqual([[root(1).body.webUrl]]);
+    expect(result.tables).toEqual([]);
+    expect(onList).toHaveBeenCalledWith([{ id: 'site1', url: root(1).body.webUrl, group: undefined }]);
   });
 
   it.each([

@@ -28,15 +28,19 @@ describe('Intune posture feeds', () => {
     expect(new Set(devices.map(c => c.id)).size).toBe(8);
   });
 
-  it('excludes unknown and co-managed states and alerts strictly above 5% of evaluated devices', async () => {
+  it('excludes unknown and co-managed states and alerts strictly above 5% of devices with a known state', async () => {
     const device = (complianceState: string) => ({ complianceState, lastSyncDateTime: at(-30) });
-    const fleet = ['noncompliant', 'conflict', 'error', 'inGracePeriod', ...Array(76).fill('compliant')].map(device);
+    const fleet = [...Array(4).fill('noncompliant'), ...Array(76).fill('compliant')].map(device);
     expect(await run('deviceHealth', fleet)).toMatchObject({ status: 'ok', detail: expect.stringContaining('4/80') });
     fleet.pop();
     const result = await run('deviceHealth', [...fleet, device('unknown'), device('configManager')]);
     expect(result.status).toBe('wn');
     expect(result.detail).toContain('4/79');
-    expect(result.coverage).toContain('2 excluded');
+    expect(result.coverage).toContain('2 without a compliant or non-compliant result');
+    // These states have their own count, and still alert when they are common.
+    const failing = await run('deviceHealth', [...Array(18).fill('compliant'), 'conflict', 'error', 'inGracePeriod'].map(device));
+    expect(failing).toMatchObject({ status: 'wn', beyondKpi: true, detail: expect.stringContaining('0/18') });
+    expect(failing.detail).toContain('2 in conflict or error and 1 in a grace period');
     expect((await run('deviceHealth', [device('unknown')])).status).toBe('in');
   });
 
@@ -49,7 +53,7 @@ describe('Intune posture feeds', () => {
     await expect(run('deviceHealth', [{ complianceState: 'compliant', lastSyncDateTime: 'not a date' }])).rejects.toThrow();
   });
 
-  it.each([[31, 'ok'], [30, 'wn'], [0, 'cr']] as const)('checks the APNs boundary at %i days', async (days, status) => {
+  it.each([[31, 'ok'], [30, 'wn'], [8, 'wn'], [7, 'cr'], [0, 'cr']] as const)('checks the APNs boundary at %i days', async (days, status) => {
     expect((await run('applePushCertificate', { expirationDateTime: at(days) })).status).toBe(status);
   });
 

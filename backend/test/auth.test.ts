@@ -1,6 +1,6 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type KeyLike } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { canTrace, makeAuthenticator } from '../src/auth';
+import { canOperate, canTrace, makeAuthenticator } from '../src/auth';
 
 const tid = '11111111-1111-1111-1111-111111111111';
 let privateKey: KeyLike;
@@ -28,6 +28,17 @@ describe('authenticate', () => {
     expect(canTrace(await authenticate(`Bearer ${await token({})}`))).toBe(false);
     await expect(authenticate(`Bearer ${await token({ roles: ['Hub.TraceReader'] })}`)).rejects.toMatchObject({ status: 403 });
     await expect(authenticate(`Bearer ${await token({ roles: 'Hub.Reader,Hub.TraceReader' })}`)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('needs Hub.Reader, Hub.Operator and a directory ID to edit', async () => {
+    const oid = '33333333-3333-4333-8333-333333333333';
+    const edits = async (claims: Record<string, unknown>) => canOperate(await authenticate(`Bearer ${await token(claims)}`));
+    expect(await edits({ roles: ['Hub.Reader', 'Hub.Operator'], oid })).toBe(true);
+    expect(await edits({ oid })).toBe(false);
+    expect(await edits({ roles: ['Hub.Reader', 'Hub.TraceReader'], oid })).toBe(false);
+    expect(await edits({ roles: ['Hub.Reader', 'Hub.Operator'] })).toBe(false);
+    expect(await edits({ roles: ['Hub.Reader', 'Hub.Operator'], oid: 'me' })).toBe(false);
+    await expect(edits({ roles: ['Hub.Operator'], oid })).rejects.toMatchObject({ status: 403 });
   });
 
   it('accepts a valid token and returns the tenant', async () => {

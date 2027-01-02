@@ -5,11 +5,15 @@ import { SERVICES, type OverviewPayload, type ServiceKey, type ServiceSnapshot }
 import { authenticate, canTrace, type User } from './auth';
 import { cfg } from './config';
 import { detailRoutes } from './detailRoutes';
+import { exchangeRoutes } from './exchange/routes';
 import { graphFor } from './graph';
 import { deliveryInput, lookupDelivery } from './insights/delivery';
 import { present } from './insights/evidence';
 import { collectAndStore, collectTenant, inflight, refreshWait, startScheduler } from './scheduler';
 import { correlateInsights } from './insights/correlate';
+import { operatorRoutes, withOperatorKpis } from './operatorRoutes';
+import { notFound, requestLogger } from './requestLog';
+import { safeError } from './safeError';
 import { fetchAuditLogs } from './insights/auditLogs';
 import { z } from 'zod';
 import { latest, latestAll, migrate, pool, registerTenant, touchTenant, type TenantStatus } from './store';
@@ -26,7 +30,8 @@ if (!cfg.CLIENT_SECRET && !cfg.CLIENT_CERT_PATH) {
 }
 
 await migrate();
-const app = Fastify({ logger: true });
+const app = Fastify({ logger: requestLogger });
+app.setNotFoundHandler(notFound);
 const allowedOrigins = [
   cfg.FRONTEND_URL,
   ...(cfg.CORS_ORIGINS ?? '').split(',').map((value) => value.trim().replace(/\/+$/, '')).filter(Boolean),
@@ -47,7 +52,7 @@ app.setErrorHandler((err, req, reply) => {
   const error = err as { status?: number; statusCode?: number; message?: string };
   const status = error?.status ?? error?.statusCode ?? 500;
   if (status >= 500) {
-    req.log.error({ err: error?.message ?? String(err), route: req.routeOptions?.url }, 'Unhandled request error');
+    req.log.error({ err: safeError(err), route: req.routeOptions?.url }, 'Unhandled request error');
     return reply.code(status).send({ error: 'Internal server error' });
   }
   return reply.code(status).send({ error: error?.message ?? 'Request failed' });
@@ -97,7 +102,7 @@ app.get('/api/consent/callback', async (req, reply) => {
 
 app.get('/healthz', async () => {
   await pool.query('select 1');
-  return { ok: true };
+  return { ok: true, features: { exchangeConfiguration: true } };
 });
 
 app.addHook('preHandler', async (req, reply) => {
@@ -116,7 +121,7 @@ app.addHook('preHandler', async (req, reply) => {
   } catch (e) {
     const status = (e as { status?: number }).status ?? 500;
     if (status >= 500) {
-      req.log.error({ err: (e as Error).message, route: routeUrl }, 'Auth/tenant preHandler failed');
+      req.log.error({ err: safeError(e), route: routeUrl }, 'Auth/tenant preHandler failed');
       return reply.code(status).send({ error: status === 503 ? (e as Error).message : 'Internal server error' });
     }
     return reply.code(status).send({ error: (e as Error).message });
@@ -177,7 +182,7 @@ app.get('/api/me', async (req) => ({
 
 app.get('/api/overview', async (req) => {
   const { tid } = req.user;
-  const stored = new Map((await latestAll(tid)).map((s) => [s.service, s]));
+  const stored = new Map((await withOperatorKpis(tid, await latestAll(tid))).map((s) => [s.service, s]));
   const missing = SERVICES.map((s) => s.key).filter((k) => !stored.has(k));
   if (missing.length) void collectTenant(tid, missing);
   const services = SERVICES.map((s) => view(tid, s.key, stored.get(s.key)));
@@ -219,16 +224,19 @@ app.get('/api/audit-logs', async (req, reply) => {
   return fetchAuditLogs(graphFor(tid), tid, parsed.data.hours, forceRefresh);
 });
 
+await app.register(detailRoutes);
+await app.register(exchangeRoutes);
+await app.register(operatorRoutes);
+
 app.get<{ Params: { key: string } }>('/api/services/:key', async (req, reply) => {
   const { tid } = req.user;
   const key = req.params.key as ServiceKey;
   if (!SERVICES.some((s) => s.key === key)) return reply.code(404).send({ error: 'Unknown service' });
   const snap = await latest(tid, key);
   if (!snap) void collectAndStore(tid, key);
-  return { ...view(tid, key, snap), deliveryLookup: key === 'defender' && canTrace(req.user) };
+  const [shown] = snap ? await withOperatorKpis(tid, [snap]) : [];
+  return { ...view(tid, key, shown), deliveryLookup: key === 'defender' && canTrace(req.user) };
 });
-
-await app.register(detailRoutes);
 
 app.post('/api/refresh', async (req, reply) => {
   const wait = refreshWait(`${req.user.tid}:all`);
@@ -262,7 +270,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       await pool.end();
       process.exit(0);
     } catch (e) {
-      app.log.error({ err: (e as Error).message }, 'Shutdown error');
+      app.log.error({ err: safeError(e) }, 'Shutdown error');
       process.exit(1);
     }
   });

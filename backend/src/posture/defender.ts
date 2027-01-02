@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DLP_AGE, INCIDENT_AGE } from '../collectors/queue';
 import type { PostureCheck } from './types';
 
 const day = 86_400_000;
@@ -10,23 +11,42 @@ function check(valid: boolean): asserts valid {
   if (!valid) throw new Error('Incomplete Graph evidence for Defender');
 }
 
-function queue(kind: 'alerts' | 'incidents'): PostureCheck {
-  const alerts = kind === 'alerts';
-  const path = alerts ? "/security/alerts_v2?$filter=status ne 'resolved'"
-    : "/security/incidents?$filter=status ne 'resolved' and status ne 'redirected'";
+const DLP = 'dataLossPrevention';
+const QUEUES = {
+  alerts: {
+    id: 'defenderAlerts', service: 'defender', title: 'Open Defender alerts: age and assignment', ref: 'ZTA.41121', unassignedAge: 0,
+    path: "/security/alerts_v2?$filter=status ne 'resolved'", noun: 'alerts', portal: 'Defender',
+    coverage: 'All retained open items across Defender services, without DLP alerts, which have a check under Purview.',
+  },
+  incidents: {
+    id: 'defenderIncidents', service: 'defender', title: 'Open Defender incidents: age and assignment', ref: 'ZTA.41061', unassignedAge: INCIDENT_AGE.critical,
+    path: "/security/incidents?$filter=status ne 'resolved' and status ne 'redirected'", noun: 'incidents', portal: 'Defender',
+    coverage: 'All retained open items across Defender services.',
+  },
+  dlp: {
+    id: 'dlpAlerts', service: 'purview', title: 'Open DLP alerts: age and assignment', ref: undefined, unassignedAge: DLP_AGE.critical,
+    path: `/security/alerts_v2?$filter=serviceSource eq '${DLP}' and status ne 'resolved'`, noun: 'DLP alerts', portal: 'Purview',
+    coverage: 'All retained open DLP alerts.',
+  },
+} as const;
+
+/** `unassignedAge` is when an unassigned high-severity item becomes critical, the same as on its KPI. */
+function queue(kind: keyof typeof QUEUES): PostureCheck {
+  const { id, service, title, ref, unassignedAge, path, noun, portal, coverage } = QUEUES[kind];
+  const alerts = kind !== 'incidents';
   const open = alerts ? ['new', 'inProgress'] : ['active', 'inProgress', 'awaitingAction'];
   const severities = ['high', 'medium', 'low', 'informational'] as const;
   const item = z.object({
     id: key, createdDateTime: timestamp, assignedTo: z.string().trim().nullable(),
-    severity: z.enum(severities), status: key,
+    severity: z.enum(severities), status: key, serviceSource: z.string().nullish(),
   });
   return {
-    id: alerts ? 'defenderAlerts' : 'defenderIncidents', service: 'defender',
-    title: `Open Defender ${kind}: age and assignment`,
-    refs: [alerts ? 'ZTA.41121' : 'ZTA.41061'],
+    id, service, title,
+    refs: ref ? [ref] : [],
     permissions: [alerts ? 'SecurityAlert.Read.All' : 'SecurityIncident.Read.All'],
     async run(g, now) {
-      const items = item.array().parse(await g.list(`${path}&$top=100`));
+      const items = item.array().parse(await g.list(`${path}&$top=100`))
+        .filter((entry) => kind !== 'alerts' || entry.serviceSource !== DLP);
       const ids = new Set<string>();
       const rows: string[][] = [];
       let unassigned = 0, aged = 0, critical = false;
@@ -40,21 +60,21 @@ function queue(kind: 'alerts' | 'incidents'): PostureCheck {
           count++;
           if (!entry.assignedTo) missing++;
           if (age >= day) overdue++;
+          if (severity === 'high' && (age >= day || (!entry.assignedTo && age >= unassignedAge))) critical = true;
           oldest = Math.max(oldest, age);
         }
         if (!count) continue;
         rows.push([severity, String(count), String(missing), String(overdue), `${Math.floor(oldest / 3_600_000)}h`]);
         unassigned += missing;
         aged += overdue;
-        if (severity === 'high' && (missing || overdue)) critical = true;
       }
       return {
         status: critical ? 'cr' : unassigned || aged ? 'wn' : items.length ? 'in' : 'ok',
-        detail: `Open ${kind}: ${items.length}; ${unassigned} unassigned; ${aged} at least 24h old.`,
-        action: `Assign owners in Defender and review the oldest high-severity ${kind} first.`,
-        coverage: 'All retained open items across Defender services. Age is since creation; 24h is a review threshold.',
+        detail: `Open ${noun}: ${items.length}; ${unassigned} unassigned; ${aged} at least 24h old.`,
+        action: `Assign owners in ${portal} and review the oldest high-severity ${noun} first.`,
+        coverage: `${coverage} Age is since creation; 24h is a review threshold.`,
         table: rows.length ? {
-          title: `Open ${kind} by severity`, columns: ['Severity', 'Open', 'Unassigned', '≥24h', 'Oldest'], rows,
+          title: `Open ${noun} by severity`, columns: ['Severity', 'Open', 'Unassigned', '≥24h', 'Oldest'], rows,
         } : undefined,
       };
     },
@@ -204,4 +224,4 @@ const outbound: PostureCheck = {
   },
 };
 
-export const defender: PostureCheck[] = [queue('alerts'), queue('incidents'), score, simulation, identity, outbound];
+export const defender: PostureCheck[] = [queue('alerts'), queue('incidents'), queue('dlp'), score, simulation, identity, outbound];

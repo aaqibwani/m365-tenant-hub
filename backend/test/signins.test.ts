@@ -76,7 +76,7 @@ describe('I02 interactive sign-in clusters', () => {
     const result = await collect(pair());
     expect(result.evidence).toMatchObject({ state: 'warming', status: 'in' });
     expect(result.evidence.detail).toContain('27/28');
-    expect(result.kpis).toEqual([]);
+    expect(result.kpis).toMatchObject([{ label: 'Apps with enough sign-ins to detect clusters', value: '1 of 1' }]);
   });
 
   it('pools historical attempts including zero-error quarters and reports long runs only once', async () => {
@@ -146,7 +146,7 @@ describe('I02 interactive sign-in clusters', () => {
     const rows = [...events(first - Q), ...events(first, 10, 99), ...events(first, 10, 100, 'app-b'), ...events(second)];
     const result = await collect(rows);
     expect(result.evidence.state).toBe('incomplete');
-    expect(result.kpis).toEqual([]);
+    expect(result.kpis).toMatchObject([{ label: 'Apps with enough sign-ins to detect clusters', value: '0 of 2' }]);
   });
 
   it('stores only aggregate counts and tenant-scoped device keys for actual CA failures', async () => {
@@ -192,6 +192,10 @@ describe('I02 interactive sign-in clusters', () => {
 
   it('does not report healthy zeroes from delayed data, failed pagination, denial or a missing store', async () => {
     expect((await collect([])).evidence.state).toBe('delayed');
+    // The quiet quarters are recorded as polled, never as measured.
+    expect(writes('polls')[0].map(p => p.at)).toEqual([end - 4 * Q, end - 3 * Q, first, second]);
+    expect([writes('blocks'), writes('signins')]).toEqual([[], []]);
+    vi.mocked(savePoints).mockClear();
     const g = graph([]);
     vi.mocked(g.list).mockRejectedValueOnce(new Error('Incomplete Graph pagination')).mockRejectedValueOnce(new Error('Graph 403'));
     expect((await signInClusters(g, tid, now)).evidence.state).toBe('incomplete');

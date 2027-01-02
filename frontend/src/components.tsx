@@ -4,7 +4,7 @@ import {
   AlertTriangle, CircleSlash, Inbox, LockKeyhole,
   RefreshCw, Search,
 } from 'lucide-react';
-import type { DataTable, Kpi, Status } from '@hub/shared';
+import { STORAGE_PANEL, type DataTable, type Kpi, type Status } from '@hub/shared';
 
 export interface SessionInfo {
   tenantName?: string;
@@ -299,7 +299,7 @@ export function KpiCard({ k, pie, open }: { k: Kpi; pie?: KpiPie; open?: OpenLis
   return (
     <article
       id={kpiAnchorId(k.label)}
-      className={`card kpi-card ${KPI_TONE[k.status]}`}
+      className="card kpi-card"
       title={k.hint || undefined}
     >
       <div className="kpi-heading">
@@ -374,9 +374,9 @@ export function KpiCard({ k, pie, open }: { k: Kpi; pie?: KpiPie; open?: OpenLis
         // The button's hit area covers the card (see .kpi-open), so nothing interactive is nested in it.
         <button
           type="button"
-          className="kpi-value kpi-open"
+          className={`kpi-value kpi-open${isUnavailable ? ' kpi-value--unavailable' : ''}`}
           aria-haspopup="dialog"
-          aria-label={`${k.label}: ${k.value}. Open the list`}
+          aria-label={`${k.label}: ${k.value}. Open ${open.key === STORAGE_PANEL ? 'details' : 'the list'}`}
           data-list={open.key}
           onClick={open.run}
         >
@@ -405,7 +405,8 @@ function fallbackRowStatus(t: DataTable, row: string[]): Status | undefined {
   if (!match) return undefined;
   const used = Number(match[1]);
   const total = Number(match[2]);
-  return total > 0 && used * 10 > total * 9 ? 'cr' : undefined;
+  if (used > total) return 'cr';
+  return total > 0 && (total - used) / total < 0.05 ? 'wn' : undefined;
 }
 
 export function DataTable({ t }: { t: DataTable }) {

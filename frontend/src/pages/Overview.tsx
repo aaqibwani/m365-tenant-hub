@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
   SERVICES,
+  coveredByKpi,
+  exchangePageStatus,
+  overviewCoverage,
+  serviceStatus,
+  type ExchangeConfiguration,
   type Kpi,
   type ServiceSnapshot,
 } from '@hub/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleHelp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { dashboardClient } from '../data/client';
-import { serviceStatus } from '../components/Posture';
 import { ServiceLogo } from '../components/ServiceLogo';
 import {
   Header, KPI_TONE, StatusChip, STATUS_LABEL, StatePanel, kpiAnchorId,
@@ -17,19 +21,26 @@ import {
 const label = (key: string) =>
   SERVICES.find((service) => service.key === key)?.label ?? key;
 
-function snapshotState(snapshot: ServiceSnapshot) {
+/** The Exchange configuration is collected and stored on its own. */
+interface ExchangeState { data?: ExchangeConfiguration; failed: boolean }
+
+function snapshotState(snapshot: ServiceSnapshot, exchange: ExchangeState) {
   const waiting = !!snapshot.pending && !snapshot.kpis.length;
   const failed = !!snapshot.error;
   const planned = !!snapshot.notImplemented;
   const unavailable = waiting || failed || planned;
-  const status = unavailable ? 'in' : serviceStatus(snapshot);
+  // The same status as on the Exchange page, so a problem there never shows as Healthy here.
+  const status = unavailable ? 'in' : snapshot.service === 'exchange'
+    ? exchangePageStatus(serviceStatus(snapshot), exchange.data, exchange.failed) : serviceStatus(snapshot);
   const statusLabel = waiting
     ? 'Collecting'
     : failed
       ? 'Error'
       : planned
         ? 'Planned'
-        : STATUS_LABEL[status];
+        : snapshot.outOfDate
+          ? 'Out of date'
+          : STATUS_LABEL[status];
 
   return { waiting, failed, planned, unavailable, status, statusLabel };
 }
@@ -67,14 +78,21 @@ export default function Overview() {
   const q = useQuery({
     queryKey: ['overview'],
     queryFn: () => dashboardClient.getOverview(),
+    // Always read again: only the server can tell that a snapshot has become out of date.
     refetchInterval: (query) =>
-      query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 :
-        query.state.data?.services?.some((snapshot) => snapshot.findings?.length || snapshot.posture?.length) ? 60_000 : false,
+      query.state.data?.services?.some((snapshot) => snapshot.pending) ? 4000 : 60_000,
   });
+
+  const configuration = useQuery({
+    queryKey: ['exchange-configuration'],
+    queryFn: () => dashboardClient.getExchangeConfiguration(),
+    refetchInterval: (query) => (query.state.data?.pending ? 4000 : 60_000),
+  });
+  const exchange: ExchangeState = { data: configuration.data, failed: !!configuration.error };
 
   const refresh = useMutation({
     mutationFn: () => dashboardClient.refreshAll(),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['overview'] }),
+    onSuccess: () => Promise.all([['overview'], ['exchange-configuration']].map((queryKey) => qc.invalidateQueries({ queryKey }))),
   });
 
   const snaps = q.data?.services ?? EMPTY_SNAPS;
@@ -94,7 +112,7 @@ export default function Overview() {
             path: `/${snapshot.service}#${kpiAnchorId(kpi.label)}`,
           }));
         const postureItems = (snapshot.posture ?? [])
-          .filter((f) => f.status === 'cr' || f.status === 'wn')
+          .filter((f) => (f.status === 'cr' || f.status === 'wn') && !coveredByKpi(f, snapshot))
           .map((f) => ({
             id: `${snapshot.service}-posture-${f.id}`,
             snapshot,
@@ -107,6 +125,8 @@ export default function Overview() {
       })
       .sort((a, b) => Number(b.status === 'cr') - Number(a.status === 'cr')),
   [snaps]);
+
+  const coverage = overviewCoverage(snaps, exchange.data, exchange.failed);
 
   const visibleAttention = showAllFindings ? allAttention : allAttention.slice(0, 8);
 
@@ -202,7 +222,7 @@ export default function Overview() {
           <section className="section-block" id="overview-services" aria-label="Microsoft 365 services">
             <div className="job-grid">
               {sortedSnapshots.map((snapshot) => (
-                <ServiceJobCard key={snapshot.service} snapshot={snapshot} />
+                <ServiceJobCard key={snapshot.service} snapshot={snapshot} exchange={exchange} />
               ))}
             </div>
 
@@ -232,12 +252,22 @@ export default function Overview() {
 
             <div className="card attention-card">
               {allAttention.length === 0 ? (
-                <div className="all-clear">
-                  <CheckCircle2 size={22} />
+                <div className={`all-clear${coverage === 'clear' ? '' : ' all-clear--unproven'}`}>
+                  {coverage === 'clear'
+                    ? <CheckCircle2 size={22} aria-hidden="true" />
+                    : <CircleHelp size={22} aria-hidden="true" />}
                   <div>
-                    <strong>All clear</strong>
+                    <strong>
+                      {coverage === 'clear' ? 'All clear'
+                        : coverage === 'partial' ? 'No findings in the available data'
+                          : coverage === 'checks' ? 'Configuration checks need review'
+                            : 'Current status unknown'}
+                    </strong>
                     <p className="caption">
-                      No critical or warning findings from active collectors.
+                      {coverage === 'clear' ? 'No critical or warning findings from active collectors.'
+                        : coverage === 'partial' ? 'Some measurements or checks have no result or are still being calibrated. Open a service to see why.'
+                          : coverage === 'checks' ? <>Nothing else was found. <Link className="text-link" to="/configuration-checks?service=exchange">Open the Exchange checks</Link></>
+                            : 'Data for one or more services is out of date, unavailable or still being collected. Refresh before relying on this page.'}
                     </p>
                   </div>
                 </div>
@@ -310,8 +340,8 @@ function selectOverviewKpis(kpis: Kpi[]): Kpi[] {
   return picked;
 }
 
-function ServiceJobCard({ snapshot }: { snapshot: ServiceSnapshot }) {
-  const { unavailable, status, statusLabel, waiting, failed } = snapshotState(snapshot);
+function ServiceJobCard({ snapshot, exchange }: { snapshot: ServiceSnapshot; exchange: ExchangeState }) {
+  const { unavailable, status, statusLabel, waiting, failed } = snapshotState(snapshot, exchange);
   const displayKpis: (Kpi | null)[] = unavailable
     ? [null, null, null]
     : [...selectOverviewKpis(snapshot.kpis), null, null, null].slice(0, 3);

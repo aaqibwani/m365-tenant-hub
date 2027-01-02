@@ -1,6 +1,7 @@
 import type {
   BarChart,
   ChartTone,
+  GroupedBarChart,
   MetricGridChart,
   ProgressListChart,
   ServiceChart,
@@ -831,6 +832,41 @@ export function ProgressCard({ chart, wide }: { chart: ProgressListChart; wide?:
   );
 }
 
+/** Each bar has its own name and value, so no legend is needed and nothing suggests a total. */
+export function GroupedBarCard({ chart, wide }: { chart: GroupedBarChart; wide?: boolean }) {
+  const max = niceCeiling(Math.max(0, ...chart.items.flatMap((item) => chart.series.map((s) => item.values[s.key] ?? 0))));
+  return (
+    <section className={`card chart-card${wide ? ' chart-card--wide' : ''}`} aria-label={chart.title}>
+      <div className="chart-head">
+        <div>
+          <h2 className="chart-title">{chart.title}</h2>
+          {chart.subtitle && <p className="caption chart-subtitle">{chart.subtitle}</p>}
+        </div>
+      </div>
+
+      <div className="hbar-list">
+        {chart.items.map((item) => (
+          <div key={item.label} className="hbar-row" role="group" aria-label={item.label}>
+            <span className="hbar-label">{item.label}</span>
+            {chart.series.map((s) => {
+              const value = item.values[s.key] ?? 0;
+              return (
+                <div key={s.key} className="hbar-series">
+                  <span>{s.label}</span>
+                  <div className="hbar-track">
+                    <div className="hbar-fill" style={{ width: `${value > 0 ? Math.max(2, (value / max) * 100) : 0}%`, background: TONE_VAR[s.tone] }} />
+                  </div>
+                  <strong>{formatCompact(value)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function MetricGridCard({ chart, wide }: { chart: MetricGridChart; wide?: boolean }) {
   return (
     <section className={`card chart-card${wide ? ' chart-card--wide' : ''}`} aria-label={chart.title}>
@@ -938,6 +974,9 @@ export function ChartSection({ charts }: { charts?: ServiceChart[] }) {
           }
           if (chart.kind === 'metrics') {
             return <MetricGridCard key={chart.id} chart={chart} wide={wide} />;
+          }
+          if (chart.kind === 'grouped-bars') {
+            return <GroupedBarCard key={chart.id} chart={chart} wide={wide} />;
           }
           return <ProgressCard key={chart.id} chart={chart} wide={wide} />;
         })}

@@ -4,15 +4,20 @@ import { hasMore, names, type LiveKind, type LiveSection } from './live';
 
 const byTitle = (a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title);
 
-function person(name: unknown, upn: unknown): { title: string; subtitle?: string } {
+export function person(name: unknown, upn: unknown): { title: string; subtitle?: string } {
   const address = text(upn);
   const title = text(name) || address || 'Unnamed account';
   return { title, ...(address && address !== title ? { subtitle: address } : {}) };
 }
 
-/** Builds the list from the same rows that produce the KPI count. */
-export function usersWithoutMfa(rows: any[]): StoredList {
-  const items = rows
+/**
+ * Builds both MFA lists from the same rows that produce the KPI counts. An admin can be on the
+ * second list only: registered, but not with a method that the tenant allows.
+ */
+export function usersWithoutMfa(unregistered: any[], adminsNotCapable?: any[]): StoredList {
+  const missing = new Set(unregistered);
+  const admins = new Set(adminsNotCapable);
+  const items = [...new Set([...missing, ...admins])]
     .map((u, i): StoredItem & { admin: boolean } => {
       const admin = Boolean(u.isAdmin);
       const id = text(u.id);
@@ -23,7 +28,7 @@ export function usersWithoutMfa(rows: any[]): StoredList {
         ...(id ? { live: id } : {}),
         ...person(u.userDisplayName, u.userPrincipalName),
         cells: [admin ? 'Yes' : 'No'],
-        tags: ['all'],
+        tags: [...(missing.has(u) ? ['all'] : []), ...(admins.has(u) ? ['admins'] : [])],
         sections: [{
           title: 'MFA registration',
           state: 'ready',
@@ -41,7 +46,7 @@ export function usersWithoutMfa(rows: any[]): StoredList {
     })
     .sort((a, b) => Number(b.admin) - Number(a.admin) || byTitle(a, b))
     .map(({ admin: _admin, ...item }) => item);
-  return buildList('users-without-mfa', items, ['all']);
+  return buildList('users-without-mfa', items, ['all', ...(adminsNotCapable ? ['admins'] : [])]);
 }
 
 export interface DirectoryUser {
@@ -93,13 +98,34 @@ export function appCredentials(expiring: AppCredential[]): StoredList {
     const appId = text(c.appId);
     return {
       id: `${appId || `row-${i}`}:${c.type}:${day(c.end)}`, ...(appId ? { live: appId } : {}),
-      title: text(c.app) || 'Unnamed app', tags: ['all'],
+      title: text(c.app) || 'Unnamed app', tags: [c.left <= 0 ? 'expired' : 'expiring'],
       cells: [c.type, day(c.end)],
       sections: [{
         title: 'Credential', state: 'ready', fields: [
           { label: 'Type', value: c.type },
           { label: 'Expires', value: day(c.end) },
           { label: 'Status', value: c.left <= 0 ? 'Expired' : `${c.left} ${c.left === 1 ? 'day' : 'days'} left` },
+        ],
+      }],
+    };
+  }), ['expired', 'expiring']);
+}
+
+export interface ExpiringApp { appId?: unknown; app?: unknown; type: string; end: number; left: number }
+
+/** One item per app, by the credential that keeps it working the longest. */
+export function expiringApps(apps: ExpiringApp[]): StoredList {
+  return buildList('expiring-apps', apps.map((a, i): StoredItem => {
+    const appId = text(a.appId);
+    const end = new Date(a.end).toISOString();
+    return {
+      id: appId || `row-${i}`, ...(appId ? { live: appId } : {}),
+      title: text(a.app) || 'Unnamed app', tags: ['all'], cells: [a.type, day(end)],
+      sections: [{
+        title: 'Last valid credential', state: 'ready', fields: [
+          { label: 'Type', value: a.type },
+          { label: 'Expires (UTC)', value: end.slice(0, 16).replace('T', ' ') },
+          { label: 'Status', value: `${a.left} ${a.left === 1 ? 'day' : 'days'} left` },
         ],
       }],
     };

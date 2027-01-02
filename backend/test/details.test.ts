@@ -18,7 +18,7 @@ const SECRET = 'test-only-secret-test-only-secret';
 const TID = '11111111-1111-4111-8111-111111111111';
 const uid = (n: number) => `22222222-2222-4222-8222-${String(n).padStart(12, '0')}`;
 const row = (n: number, more: object = {}) => ({
-  id: uid(n), userDisplayName: `User ${n}`, userPrincipalName: `user${n}@contoso.com`, isAdmin: false, methodsRegistered: ['mobilePhone'], ...more,
+  id: uid(n), userDisplayName: `User ${n}`, userPrincipalName: `user${n}@contoso.com`, isAdmin: false, isMfaRegistered: false, isMfaCapable: false, methodsRegistered: ['mobilePhone'], ...more,
 });
 const reader: User = { tid: TID, name: 'Reader', hasRole: true };
 const ok = (body: unknown) => ({ status: 200, body });

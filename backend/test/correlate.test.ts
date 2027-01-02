@@ -74,7 +74,10 @@ describe('correlateInsights', () => {
     f.evidence.asOf = '2020-01-01';
     expect(present(stored, tid).findings?.[0]).toMatchObject({
       evidence: { state: 'delayed' }, tables: [],
-      kpis: [{ label: 'Sign-in failure clusters, last hour', value: 'n/a', status: 'in', statusText: 'Delayed' }],
+      kpis: [
+        { label: 'Sign-in failure clusters, last hour', value: 'n/a', status: 'in', statusText: 'Delayed' },
+        { label: 'Apps with enough sign-ins to detect clusters', value: 'n/a', status: 'in', statusText: 'Delayed' },
+      ],
     });
     expect((await measure(tid, 'I02', async () => { throw new Error('Graph 403'); }))[0].evidence.state).toBe('unavailable');
   });
