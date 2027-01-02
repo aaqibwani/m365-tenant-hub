@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { CONCEALED_NOTE, isConcealed, opens, type StoredList } from '../details/core';
 import { pendingApps, teamList, type TeamRecord } from '../details/teams';
 import { ACTIVITY_TAGS, teamInventory, usageInventory } from './inventory';
+import { degradedAudioQuality } from './feeds/audioQuality';
+import { directRoutingFailures } from './feeds/directRouting';
 import { attempt, kpi, level, na, safe, type Collector } from './kit';
 import { dormancy, noWorkspaces, OWNER_FIELDS, ownership, reportDate, SITE_REPORT, tally, type DirectoryMember, type Workspace } from './workspaces';
 
@@ -94,8 +96,9 @@ export const teams: Collector = async (g, tid) => {
           lastActivityDate: t.lastActivityDate,
         }));
   const totalCandidateCount = liveTeams ? liveTeams.list.length : activeRows.length;
+  const now = Date.now();
 
-  const [owners, apps] = await Promise.all([
+  const [owners, apps, routing, audio] = await Promise.all([
     ownerCandidates.length
       ? safe(async () => {
           const paths = ownerCandidates.map((t) => `/groups/${t.teamId}/owners?$select=${OWNER_FIELDS}`);
@@ -115,12 +118,13 @@ export const teams: Collector = async (g, tid) => {
     safe(() =>
       g.list<any>("/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,displayName,version,shortDescription,publishingState)"),
     ),
+    directRoutingFailures(g, tid, now),
+    degradedAudioQuality(g, tid, now),
   ]);
   const checked = (owners ?? []).filter(({ hasUser }) => hasUser !== null).length;
   const orphans = ownerCandidates.filter((_, i) => owners?.[i]?.hasUser === false);
   const pending = (apps ?? []).filter((a) => Array.isArray(a.appDefinitions) && a.appDefinitions.some((d: any) => d?.publishingState === 'submitted'));
 
-  const now = Date.now();
   const groupById = new Map((teamGroups ?? []).map((grp) => [grp.id, grp]));
   const spaces = ownerCandidates.map((t, i): Workspace => {
     const grp = groupById.get(t.teamId.toLowerCase());
@@ -200,12 +204,16 @@ export const teams: Collector = async (g, tid) => {
       apps === null
         ? na('Custom apps awaiting approval', 'Needs AppCatalog.Read.All')
         : opens(kpi('Custom apps awaiting approval', pending.length, level(pending.length), 'Queue', 'Submitted for admin review'), 'teams-apps-pending'),
+      routing.card,
+      audio.card,
     ],
     tables: [],
     lists: [
       ...(tags.length ? [teamList([...records.values()], tags, notes)] : []),
       ...(apps === null ? [] : [pendingApps(pending)]),
       ...[resilience.list, dormant.list].filter((l) => l !== undefined),
+      ...(routing.list ? [routing.list] : []),
+      ...(audio.list ? [audio.list] : []),
     ],
   };
 };

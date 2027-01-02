@@ -6,6 +6,7 @@ import { capacity } from '../insights/capacity';
 import { measure, unavailable } from '../insights/evidence';
 import { siteOwners } from '../insights/siteOwners';
 import { mailboxCount, normalizeUrl, REPORT_MAX_AGE_DAYS, sharePointOverview, siteInventory, type LiveSite } from './inventory';
+import { mailDeliveryExceptions } from './feeds/mailDelivery';
 import { attempt, daysSince, kpi, level, na, pct, safe, size, type Collector } from './kit';
 import { storagePool } from './storagePool';
 import { dormancy, noWorkspaces, ownership as ownershipCard, SITE_REPORT, type Workspace } from './workspaces';
@@ -231,8 +232,10 @@ const mailboxes = usage(
 );
 
 export const exchange: Collector = async (g, tid) => {
-  const [out, total] = await Promise.all([mailboxes(g, tid), mailboxCount(g)]);
-  return { ...out, kpis: [total, ...out.kpis] };
+  const now = Date.now();
+  const [out, total, delivery] = await Promise.all([mailboxes(g, tid), mailboxCount(g), mailDeliveryExceptions(g, tid, now)]);
+  const lists = [...(out.lists ?? []), ...(delivery.list ? [delivery.list] : [])];
+  return { ...out, lists, kpis: [total, delivery.card, ...out.kpis] };
 };
 
 // The sharing check in Configuration checks owns the warning. This card shows the setting only.

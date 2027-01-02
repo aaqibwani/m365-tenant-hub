@@ -207,6 +207,31 @@ export function exchangeFor(rawTid: string, trace?: (t: ExchangeTrace) => void, 
         throw error;
       }
     },
+    /** Waiting release requests. Paginates like configuration cmdlets. Never releases or previews messages. */
+    async quarantineRequested(): Promise<{ rows: ExchangeRow[]; warned: boolean }> {
+      const parameters = QUARANTINE_SAMPLES.requested;
+      const seen = new Set<string>();
+      const rows: ExchangeRow[] = [];
+      let warned = false;
+      let next = endpoint.href;
+      let first = true;
+      for (;;) {
+        if (stop?.aborted) throw new ExchangeError('Exchange request stopped');
+        if (seen.has(next) || seen.size >= MAX_PAGES) throw new ExchangeError('Incomplete Exchange pagination');
+        seen.add(next);
+        const res = await request(next, QUARANTINE_CMDLET, first ? parameters : {});
+        first = false;
+        const page = await readJson(res);
+        if (!isObject(page) || !Array.isArray(page.value) || !page.value.every(isObject)) {
+          throw new ExchangeError('Incomplete Exchange response', res.status);
+        }
+        for (const row of page.value) rows.push(row);
+        warned ||= hasWarnings(page['@adminapi.warnings']);
+        const link = page['@odata.nextLink'];
+        if (link === undefined || link === null) return { rows, warned };
+        next = continuation(link, endpoint);
+      }
+    },
     /** Probe only: one read of one page, without retries. Rows hold addresses and subjects, so never log them. */
     async quarantineSample(sample: QuarantineSample): Promise<{ rows: ExchangeRow[]; warned: boolean; status: number; more: boolean }> {
       if (!Object.hasOwn(QUARANTINE_SAMPLES, sample)) throw new ExchangeError('Exchange command not allowed');

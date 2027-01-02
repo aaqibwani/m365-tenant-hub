@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/exchange/client', () => ({
+  ExchangeError: class extends Error {},
+  exchangeFor: () => ({
+    hasAppRole: async () => false,
+    quarantineRequested: async () => ({ rows: [], warned: false }),
+  }),
+}));
 import type { Graph } from '../src/graph';
 import { teams } from '../src/collectors/teams';
 import { defender, entra, licensing } from '../src/collectors/tenant';
@@ -83,11 +91,12 @@ describe('usage collectors', () => {
       getMailboxUsageDetail: [
         { userPrincipalName: 'a@contoso.com', storageUsedInBytes: 49 * GB, prohibitSendReceiveQuotaInBytes: 50 * GB, lastActivityDate: ago(1), isDeleted: false },
       ],
+      '/admin/exchange/tracing/messageTraces': [],
     });
     const out = await exchange(g, 't');
     expect(kpiOf(out, 'Mailboxes at 90% of quota or more').value).toBe('1');
     expect(out.kpis.map(k => k.label)).toEqual([
-      'Total user mailboxes', 'Mailboxes at 90% of quota or more', 'Inactive mailboxes, 90 days', 'Total storage used',
+      'Total user mailboxes', 'Mail delivery exceptions', 'Mailboxes at 90% of quota or more', 'Inactive mailboxes, 90 days', 'Total storage used',
     ]);
   });
 });
@@ -101,7 +110,8 @@ describe('tenant collectors', () => {
         { title: 'Cloud', severity: 'high', serviceSource: 'microsoftDefenderForCloud' },
       ].filter((a) => p.includes(`serviceSource eq '${a.serviceSource}'`)),
     });
-    const out = await defender(g, 't');
+    const tid = '11111111-1111-4111-8111-111111111111';
+    const out = await defender(g, tid);
     expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
     expect(out.tables).toEqual([]);
   });

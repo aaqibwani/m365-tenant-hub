@@ -25,6 +25,8 @@ export const cfg = z
     COLLECT_MINUTES: z.coerce.number().positive().default(30),
     REFRESH_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(60),
     RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
+    // When true, collectors read organization-wide Teams call records for the audio quality KPI.
+    ORG_CALL_RECORDS: z.preprocess((v) => v === 'true' || v === '1', z.boolean()).default(false),
   })
   .parse(process.env);
 

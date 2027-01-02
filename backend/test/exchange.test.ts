@@ -17,7 +17,9 @@ describe('Graph-only service collection', () => {
       ]);
       expect(list.mock.calls).toContainEqual(['/users?$select=id,accountEnabled,mail,userType&$top=999']);
       expect(out.kpis).toMatchObject([
-        { label: 'Total user mailboxes', value: 'n/a' }, { label: 'Mailboxes usage', value: 'n/a' },
+        { label: 'Total user mailboxes', value: 'n/a' },
+        { label: 'Mail delivery exceptions', value: '0' },
+        { label: 'Mailboxes usage', value: 'n/a' },
       ]);
       expect(out.tables).toEqual([]);
       expect(out.posture?.map(f => f.id)).toContain('sharedSignIn');

@@ -98,6 +98,11 @@ export const LIST_RULES: Record<DetailSource, { role: 'reader' | 'trace'; permis
   'dormant-sites': { role: 'reader', permission: 'Reports.Read.All, Group.Read.All, User.Read.All and Sites.Read.All' },
   'inbox-threats': { role: 'trace', permission: 'ThreatHunting.Read.All' },
   'enrollment-failures': { role: 'reader', permission: 'DeviceManagementManagedDevices.Read.All' },
+  'mail-delivery': { role: 'reader', permission: 'ExchangeMessageTrace.Read.All' },
+  'quarantine-requests': { role: 'reader', permission: 'Exchange.ManageAsApp and a quarantine read role' },
+  'policy-deployment': { role: 'reader', permission: 'DeviceManagementConfiguration.Read.All' },
+  'direct-routing': { role: 'reader', permission: 'CallRecord-PstnCalls.Read.All or CallRecords.Read.All' },
+  'audio-quality': { role: 'reader', permission: 'CallRecords.Read.All' },
 };
 
 export const canReadList = (user: User, rule: { role: 'reader' | 'trace' }) =>

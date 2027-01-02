@@ -32,7 +32,7 @@ export interface Kpi {
 
 export type EntityKind =
   | 'user' | 'team' | 'teams-app' | 'device' | 'incident' | 'alert' | 'case' | 'email'
-  | 'mailbox' | 'site' | 'drive' | 'credential' | 'sku' | 'enrollment';
+  | 'mailbox' | 'site' | 'drive' | 'credential' | 'sku' | 'enrollment' | 'policy' | 'pstn' | 'stream';
 
 /** What one collection stores. Several KPIs can open the same source with a different filter. */
 export const DETAIL_SOURCES = {
@@ -65,6 +65,11 @@ export const DETAIL_SOURCES = {
   'dormant-sites': { service: 'sharepoint', kind: 'site', columns: ['Site', 'Last activity', 'Guests'] },
   'inbox-threats': { service: 'defender', kind: 'email', columns: ['Email', 'Threat', 'Received'] },
   'enrollment-failures': { service: 'intune', kind: 'enrollment', columns: ['Platform and reason', 'Users', 'Usual per day'] },
+  'mail-delivery': { service: 'exchange', kind: 'email', columns: ['Status', 'Pending'] },
+  'quarantine-requests': { service: 'defender', kind: 'email', columns: ['Status', 'Expires'] },
+  'policy-deployment': { service: 'intune', kind: 'policy', columns: ['Errors', 'Conflicts'] },
+  'direct-routing': { service: 'teams', kind: 'pstn', columns: ['SIP code', 'Invite (UTC)'] },
+  'audio-quality': { service: 'teams', kind: 'stream', columns: ['Jitter', 'Media'] },
 } as const satisfies Record<string, { service: ServiceKey; kind: EntityKind; columns: readonly string[] }>;
 
 export type DetailSource = keyof typeof DETAIL_SOURCES;
@@ -137,6 +142,11 @@ export const DETAIL_LISTS = {
   'sites-dormant-guests': { source: 'dormant-sites', tag: 'all', title: 'Dormant group sites with guests' },
   'emails-inbox-threats': { source: 'inbox-threats', tag: 'all', title: 'Potential malicious inbox exposure' },
   'enrollment-failures': { source: 'enrollment-failures', tag: 'all', title: 'Enrollment failure clusters' },
+  'mail-delivery-exceptions': { source: 'mail-delivery', tag: 'all', title: 'Mail delivery exceptions' },
+  'quarantine-release-requests': { source: 'quarantine-requests', tag: 'all', title: 'Pending quarantine release requests' },
+  'policy-deployment-errors': { source: 'policy-deployment', tag: 'all', title: 'Persistent policy deployment errors' },
+  'direct-routing-failures': { source: 'direct-routing', tag: 'all', title: 'Direct Routing failures' },
+  'audio-quality-streams': { source: 'audio-quality', tag: 'all', title: 'Degraded audio quality' },
 } as const satisfies Record<string, { source: DetailSource; tag: string; title: string }>;
 
 export type DetailListKey = keyof typeof DETAIL_LISTS;
@@ -399,6 +409,11 @@ export const KPI_ACTIONS = {
   enrollment: 'Check the enrollment restrictions, Intune licenses and certificates for the affected platform.',
   changes: 'Open each change and enter an owner who will prepare for it. Mark it as done when nothing is left to do.',
   storage: 'Remove or archive content that is no longer needed, or buy more storage. If the capacity in the SharePoint admin center differs from the confirmed one, confirm the new value.',
+  mailDelivery: 'Review transport rules, connectors and the affected recipients in the Microsoft 365 admin center message trace. This KPI uses the Graph trace API, not Defender Explorer.',
+  quarantineRequests: 'Review waiting release requests in the Microsoft Defender portal. The Hub never approves or releases quarantined mail.',
+  policyDeployment: 'Fix Intune assignment and targeting for policies with devices in error or conflict. Compare with the Intune admin center deployment report.',
+  directRouting: 'Check SBC health, certificates and routing rules for the trunk and direction with SIP 5xx failures.',
+  audioQuality: 'Investigate network paths and SBC or Teams media connectivity when jitter stays high. Call records expose organization-wide metadata and need explicit approval.',
 } as const;
 
 /**

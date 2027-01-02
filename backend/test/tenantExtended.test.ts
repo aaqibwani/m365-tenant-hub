@@ -3,6 +3,15 @@ import type { Graph } from '../src/graph';
 import { defender, health, intune } from '../src/collectors/tenant';
 import { onedrive } from '../src/collectors/usage';
 
+vi.mock('../src/exchange/client', () => ({
+  ExchangeError: class extends Error {},
+  exchangeFor: () => ({
+    hasAppRole: async () => false,
+    quarantineRequested: async () => ({ rows: [], warned: false }),
+  }),
+}));
+
+const TID = '11111111-1111-4111-8111-111111111111';
 const DAY = 86_400_000;
 const GB = 1024 ** 3;
 const isoOffset = (days: number) => new Date(Date.now() + days * DAY).toISOString();
@@ -83,7 +92,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
       sample: queues(null, [{ title: 'Phish', severity: 'high' }]),
       hunt: async () => { throw new Error('Graph 403'); },
     } as unknown as Graph;
-    const out = await defender(g, 't');
+    const out = await defender(g, TID);
     expect(kpiOf(out, 'Open incidents').value).toBe('n/a');
     expect(kpiOf(out, 'Open Defender for Office 365 alerts').value).toBe('1');
     expect(kpiOf(out, 'Email threat detections').value).toBe('n/a');
@@ -104,7 +113,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
       hunt,
     } as unknown as Graph;
 
-    const out = await defender(g, 't');
+    const out = await defender(g, TID);
     // The second query lists the quarantined messages. These rows do not fit it, so no list opens.
     // The third query counts malicious mail in the Inbox.
     expect(hunt).toHaveBeenCalledTimes(3);
@@ -137,7 +146,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
       hunt,
     } as unknown as Graph;
 
-    const out = await defender(g, 't');
+    const out = await defender(g, TID);
     expect(kpiOf(out, 'Emails last seen in quarantine').value).toBe('40');
 
     const threatChart = out.charts?.find((c) => c.id === 'defender-email-threats-30d');
@@ -165,7 +174,7 @@ describe('health, intune, defender, and onedrive collectors', () => {
       hunt: async () => [{ SPAM: -1 }],
     } as unknown as Graph;
 
-    const out = await defender(g, 't');
+    const out = await defender(g, TID);
     expect(kpiOf(out, 'Email threat detections').value).toBe('n/a');
     expect(out.kpis.some((k) => k.label === 'SPAM emails')).toBe(false);
   });

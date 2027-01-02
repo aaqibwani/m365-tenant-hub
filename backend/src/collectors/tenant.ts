@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { Graph } from '../graph';
 import { appExpiry } from './credentials';
 import { certificateStatus, compliancePopulation, deviceInventoryPath, GRACE, graceDevices, type GraceDevices, type ManagedDevice } from './devices';
+import { persistentPolicyErrors } from './feeds/policyDeployment';
+import { pendingQuarantineRequests } from './feeds/quarantineRequests';
 import { enrollmentFailures } from './enrollment';
 import { inboxExposure } from './inbox';
 import { attempt, daysLeft, INCOMPLETE, kpi, level, na, pct, safe, unread, type Attempt, type Collector } from './kit';
@@ -429,11 +431,13 @@ const INCIDENT_ACCESS = 'Needs SecurityIncident.Read.All';
 const UNASSIGNED_INCIDENTS = 'Unassigned high-severity incidents';
 const SEVERITIES = [['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['informational', 'Informational']] as const;
 
-export const defender: Collector = async (g) => {
-  const [incidents, mailAlerts, emailThreats] = await Promise.all([
+export const defender: Collector = async (g, tid) => {
+  const now = Date.now();
+  const [incidents, mailAlerts, emailThreats, quarantineRequests] = await Promise.all([
     readQueue(g, INCIDENT_QUEUE),
     readQueue(g, alertQueue('microsoftDefenderForOffice365')),
     safe(() => emailThreatSummary(g)),
+    pendingQuarantineRequests(tid, now),
   ]);
   const open = incidents.data?.rows ?? [];
   const high = open.filter((i) => i.severity === 'high').length;
@@ -451,6 +455,7 @@ export const defender: Collector = async (g) => {
   if (quarantine) lists.push(quarantine);
   const inbox = await inboxExposure(g);
   if (inbox.list && inbox.card.value !== 'n/a') lists.push(inbox.list);
+  if (quarantineRequests.list) lists.push(quarantineRequests.list);
 
   const charts: ServiceChart[] = [];
   if (emailThreats?.daily.length) {
@@ -534,6 +539,7 @@ export const defender: Collector = async (g) => {
             mailAlerts.data.rows.length ? 'Review' : 'Healthy', 'Unresolved alerts from Defender for Office 365.'), 'mail-alerts-open')
         : unread('Open Defender for Office 365 alerts', mailAlerts.failed, 'Needs SecurityAlert.Read.All'),
       inbox.card,
+      quarantineRequests.card,
       ...(emailThreats === null
         ? [na('Email threat detections', 'Needs ThreatHunting.Read.All and Defender for Office 365')]
         : EMAIL_THREAT_KPIS.map(({ key, label, hint }) => {
@@ -565,15 +571,16 @@ function graceKpi(found: GraceDevices, now: number): Kpi {
 }
 
 export const intune: Collector = async (g, tid) => {
-  const [inventory, apns, findings, enrollment] = await Promise.all([
+  const now = Date.now();
+  const [inventory, apns, findings, enrollment, policyErrors] = await Promise.all([
     attempt(() => g.list<ManagedDevice>(deviceInventoryPath)),
     safe(() => g.get<any>('/deviceManagement/applePushNotificationCertificate')),
     measure(tid, 'I07', () => compliance(g, tid, true)),
-    enrollmentFailures(g, tid, Date.now()),
+    enrollmentFailures(g, tid, now),
+    persistentPolicyErrors(g, tid, now),
   ]);
   const devices = inventory.data;
   const population = devices && compliancePopulation(devices);
-  const now = Date.now();
   const grace = devices && await graceDevices(g, devices, now);
   const graceCard = grace ? graceKpi(grace, now)
     : unread(GRACE_LABEL, inventory.failed ?? 'incomplete', 'Needs DeviceManagementManagedDevices.Read.All and an Intune license');
@@ -614,6 +621,7 @@ export const intune: Collector = async (g, tid) => {
             : opens(kpi('Non-compliant devices', bad, level(bad), 'Review', `Of ${population.known} devices with a compliant or non-compliant result, whenever they last synced`), 'devices-noncompliant'),
       graceCard,
       enrollment.card,
+      policyErrors.card,
       left === null
         ? na('Apple push certificate', 'Not configured, or DeviceManagementServiceConfig.Read.All is missing')
         : left <= 0
@@ -626,6 +634,7 @@ export const intune: Collector = async (g, tid) => {
       ...(grace && graceCard.value !== 'n/a' ? [graceList(grace.due, grace.unknown
         ? [{ text: `${grace.unknown} devices in a grace period could not be evaluated and are missing from this list.` }] : [])] : []),
       ...(enrollment.list ? [enrollment.list] : []),
+      ...(policyErrors.list ? [policyErrors.list] : []),
     ],
   };
 };

@@ -64,21 +64,25 @@ KPIs in [calibration](graph-insights.md#calibration) show **Calibrating** instea
 - **Hub KPIs:** storage runway against the confirmed total (warning below 90 days or 10% free, critical below 30 days or 5%), reported allocation, tenant sharing, optional site growth and mapped group sites without a visible user owner, group sites without resilient ownership, and dormant group sites with guests. A blank owner field alone is not evidence.
 - **Gap:** Anyone links and per-site sharing need audit/SPO reporting (future).
 
+### Exchange
+- **Tickets:** mail delayed, bounced, stuck in queue.
+- **Hub KPIs:** mailbox storage and activity (reports), mail delivery exceptions from Graph message trace (pending or failed at least 30 minutes; needs `ExchangeMessageTrace.Read.All` and Microsoft message trace setup).
+
 ### Teams
-- **Tickets:** cannot join meeting, guest access, missing apps.
-- **Hub KPIs:** teams without resilient ownership, dormant teams with guests (critical from 180 days), ownerless teams, idle teams, guest-heavy teams (table), public teams, app approval queue.
+- **Tickets:** cannot join meeting, guest access, missing apps, PSTN or Direct Routing.
+- **Hub KPIs:** teams without resilient ownership, dormant teams with guests (critical from 180 days), ownerless teams, idle teams, guest-heavy teams (table), public teams, app approval queue, Direct Routing SIP 5xx failures, degraded audio quality when `ORG_CALL_RECORDS=true` and `CallRecords.Read.All` are approved.
 
 ### Entra ID
 - **Tickets:** sign-in blocked, MFA registration, lockouts.
 - **Hub KPIs:** risky users, administrators without MFA capability, MFA gaps among users in the registration report, interactive clusters and their app coverage, CA policy posture flags, expired and expiring app credentials, apps whose last valid credential expires within 30 days (critical within 7).
 
 ### Defender
-- **Tickets:** quarantine, phishing, false positives.
-- **Hub KPIs:** open, high-severity and unassigned high-severity incidents (XDR; warning from 30 minutes, critical from 4 hours), Defender for Office 365 alerts, emails last seen in quarantine, malware or high-confidence phishing last seen in an Inbox within 24 hours. Incidents and alerts are never added up.
+- **Tickets:** quarantine, phishing, false positives, release requests.
+- **Hub KPIs:** open, high-severity and unassigned high-severity incidents (XDR; warning from 30 minutes, critical from 4 hours), Defender for Office 365 alerts, emails last seen in quarantine, malware or high-confidence phishing last seen in an Inbox within 24 hours, pending quarantine release requests through Exchange Online (not hunting). Incidents and alerts are never added up.
 
 ### Intune
-- **Tickets:** non-compliant device, enrollment failure.
-- **Hub KPIs:** non-compliant count with a platform filter, compliance grace expiring within 48 hours (from 5 devices; critical within 12 hours), APNS expiry (critical within 7 days, warning within 30), enrollment failure clusters (from 5 users, twice the 14-day median), optional OS/version compliance regression.
+- **Tickets:** non-compliant device, enrollment failure, policy not deploying.
+- **Hub KPIs:** non-compliant count with a platform filter, compliance grace expiring within 48 hours (from 5 devices; critical within 12 hours), APNS expiry (critical within 7 days, warning within 30), enrollment failure clusters (from 5 users, twice the 14-day median), persistent policy deployment errors from the configuration non-compliance summary report (`DeviceManagementConfiguration.Read.All`), optional OS/version compliance regression.
 
 ### Purview
 - **Tickets:** DLP block, legal hold confusion.

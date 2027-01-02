@@ -7,7 +7,12 @@ type CalibratedKpi =
   | 'Dormant workspaces with guests'
   | 'Enrollment failure clusters'
   | 'Unassigned upcoming changes'
-  | 'SharePoint storage runway';
+  | 'SharePoint storage runway'
+  | 'Mail delivery exceptions'
+  | 'Pending quarantine release requests'
+  | 'Persistent policy deployment errors'
+  | 'Direct Routing failures'
+  | 'Degraded audio quality';
 
 /**
  * KPIs in calibration: they show their value and list, but do not warn. To enable a warning, finish the
@@ -21,6 +26,11 @@ export const KPIS_IN_CALIBRATION: ReadonlySet<CalibratedKpi> = new Set<Calibrate
   'Enrollment failure clusters',
   'Unassigned upcoming changes',
   'SharePoint storage runway',
+  'Mail delivery exceptions',
+  'Pending quarantine release requests',
+  'Persistent policy deployment errors',
+  'Direct Routing failures',
+  'Degraded audio quality',
 ]);
 
 export const inCalibration = (label: string): boolean => (KPIS_IN_CALIBRATION as ReadonlySet<string>).has(label);
